@@ -1,0 +1,70 @@
+{
+  "name": "@botmux/plugin-demo",
+  "version": "0.1.0",
+  "description": "Demo plugin used to validate the botmux plugin system.",
+  "type": "module",
+  "keywords": [
+    "botmux-plugin"
+  ],
+  "peerDependencies": {
+    "botmux": ">=0.0.0"
+  },
+  "botmux": {
+    "schemaVersion": 1,
+    "id": "demo",
+    "displayName": "Botmux Plugin Demo",
+    "main": "./dist/plugin.js",
+    "hooks": [
+      "cli",
+      "worker",
+      "dashboard"
+    ],
+    "capabilities": [
+      "network:localhost",
+      "filesystem:pluginDir"
+    ],
+    "skills": [
+      {
+        "path": "./skills/demo"
+      }
+    ],
+    "dashboard": [
+      {
+        "id": "demo",
+        "route": "#/plugins/demo",
+        "entry": "./dashboard/index.html"
+      }
+    ],
+    "services": {
+      "demo": {
+        "scope": "host",
+        "mode": "managed",
+        "command": [
+          "node",
+          "./dist/service.js"
+        ],
+        "port": 9355,
+        "healthUrl": "http://127.0.0.1:9355/health",
+        "description": "Small HTTP service for plugin lifecycle validation."
+      }
+    },
+    "mcp": [
+      {
+        "name": "demo-static",
+        "command": [
+          "node",
+          "./dist/mcp-server.js",
+          "--static"
+        ],
+        "env": {
+          "DEMO_SESSION": "${sessionId}",
+          "DEMO_BOT": "${botId}"
+        }
+      }
+    ]
+  },
+  "scripts": {
+    "test": "node ./dist/service.js --check"
+  },
+  "license": "MIT"
+}
