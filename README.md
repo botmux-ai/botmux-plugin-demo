@@ -1,24 +1,43 @@
 # botmux-plugin-demo
 
-Demo plugin for validating the botmux plugin system.
+This repository is the conformance fixture for the current botmux plugin
+system. It is intentionally multi-package so one script can exercise copy
+install, link install, npm/tarball install, dependencies, static declarations,
+runtime `apply(api, ctx)`, service lifecycle, and uninstall cleanup.
 
-It covers:
+## Packages
 
-- manifest validation
-- `apply(api, ctx)` surface routing
-- plugin CLI commands through `botmux plugin run`
-- static and dynamic MCP declarations
-- dashboard iframe/static asset mounting
-- managed host service lifecycle
-- install-time skill registration
+- `packages/demo-base`
+  - local copy install fixture
+  - plugin dependency target
+  - CLI surface and config API
+  - static MCP templates using session, bot, settings, and config variables
+  - dynamic worker MCP tap
+  - external host service declaration
+- `packages/demo-addon`
+  - local link install fixture
+  - depends on `demo-base`
+  - CLI, worker, and dashboard surfaces routed by a generated map
+  - install-time skill registration
+  - dashboard iframe entry with static assets
+  - managed host service
+  - static and dynamic MCP declarations
+- `packages/demo-packed`
+  - npm/tarball install fixture
+- `packages/demo-invalid`
+  - invalid manifest fixture used to verify installer rejection
 
-Local validation:
+## Run
+
+Build botmux first, then run the conformance script:
 
 ```bash
-botmux plugin install /path/to/botmux-plugin-demo --link
-botmux plugin run demo:ping world --plugin demo
-botmux plugin service start demo
-curl http://127.0.0.1:9355/health
-botmux plugin service stop demo
-botmux plugin uninstall demo --force
+cd /root/claude-workspace/botmux
+pnpm build
+
+cd /root/claude-workspace/botmux-plugin-demo
+npm run conformance -- --botmux-repo /root/claude-workspace/botmux
 ```
+
+The script uses an isolated temporary `HOME`, starts plugin managed services
+under that temporary botmux PM2 home, and stops them before exit.

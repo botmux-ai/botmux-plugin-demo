@@ -1,0 +1,73 @@
+{
+  "name": "@botmux/plugin-demo-addon",
+  "version": "0.1.0",
+  "description": "Addon fixture plugin for botmux plugin conformance tests.",
+  "type": "module",
+  "keywords": [
+    "botmux-plugin"
+  ],
+  "peerDependencies": {
+    "botmux": ">=0.0.0"
+  },
+  "botmux": {
+    "schemaVersion": 1,
+    "id": "demo-addon",
+    "displayName": "Demo Addon",
+    "main": "./dist/plugin.js",
+    "hooks": [
+      "cli",
+      "worker",
+      "dashboard"
+    ],
+    "capabilities": [
+      "filesystem:pluginDir",
+      "network:localhost"
+    ],
+    "dependencies": {
+      "plugins": {
+        "demo-base": ">=0.1.0"
+      }
+    },
+    "skills": [
+      {
+        "path": "./skills/addon"
+      }
+    ],
+    "dashboard": [
+      {
+        "id": "demo-addon",
+        "route": "#/plugins/demo-addon",
+        "entry": "./dashboard/index.html"
+      }
+    ],
+    "services": {
+      "addonService": {
+        "scope": "host",
+        "mode": "managed",
+        "command": [
+          "node",
+          "./dist/service.js"
+        ],
+        "port": 9356,
+        "healthUrl": "http://127.0.0.1:9356/health",
+        "description": "Managed service used to validate botmux start/stop service hooks."
+      }
+    },
+    "mcp": [
+      {
+        "name": "addon-static",
+        "command": [
+          "node",
+          "./dist/mcp-server.js",
+          "--static"
+        ],
+        "env": {
+          "ADDON_SESSION": "${sessionId}",
+          "ADDON_BOT": "${botId}",
+          "ADDON_SETTING": "${plugin.settings.level}"
+        }
+      }
+    ]
+  },
+  "license": "MIT"
+}

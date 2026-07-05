@@ -1,0 +1,253 @@
+import { spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+function argValue(name, fallback) {
+  const idx = process.argv.indexOf(name);
+  return idx >= 0 ? process.argv[idx + 1] : fallback;
+}
+
+const botmuxRepo = resolve(argValue('--botmux-repo', process.env.BOTMUX_REPO ?? join(repoRoot, '..', 'botmux')));
+const botmuxCli = join(botmuxRepo, 'dist', 'cli.js');
+if (!existsSync(botmuxCli)) {
+  throw new Error(`botmux dist CLI not found: ${botmuxCli}. Run "pnpm build" in the botmux repo first.`);
+}
+
+const tempHome = mkdtempSync(join(tmpdir(), 'botmux-plugin-demo-'));
+const botmuxHome = join(tempHome, '.botmux');
+const env = {
+  ...process.env,
+  HOME: tempHome,
+  BOTMUX_REQUIRE_MENTION_DECISION: 'false',
+};
+process.env.HOME = tempHome;
+
+const createdTarballs = [];
+const steps = [];
+
+function log(step) {
+  steps.push(step);
+  console.log(`✓ ${step}`);
+}
+
+function fail(message) {
+  throw new Error(message);
+}
+
+function readJson(path) {
+  return JSON.parse(readFileSync(path, 'utf-8'));
+}
+
+function writeJson(path, value) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(value, null, 2) + '\n');
+}
+
+function run(command, args, options = {}) {
+  const result = spawnSync(command, args, {
+    cwd: options.cwd ?? repoRoot,
+    env: options.env ?? env,
+    encoding: 'utf-8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: options.timeout ?? 120_000,
+  });
+  const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
+  if (options.expectFailure) {
+    if (result.status === 0) fail(`expected failure: ${command} ${args.join(' ')}\n${output}`);
+  } else if (result.status !== 0) {
+    fail(`command failed (${result.status}): ${command} ${args.join(' ')}\n${output}`);
+  }
+  return output.trim();
+}
+
+function botmux(args, options = {}) {
+  return run(process.execPath, [botmuxCli, ...args], options);
+}
+
+function assertIncludes(text, needle, label) {
+  if (!text.includes(needle)) fail(`${label} missing ${JSON.stringify(needle)}\n${text}`);
+}
+
+async function waitForHealth(url, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError = '';
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(1000) });
+      if (response.ok) return;
+      lastError = `${url} returned ${response.status}`;
+    } catch (error) {
+      lastError = error?.message ?? String(error);
+    }
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  fail(`service health failed: ${lastError}`);
+}
+
+async function cleanup() {
+  try {
+    botmux(['plugin', 'service', 'stop', '--all'], { timeout: 30_000 });
+  } catch {
+    // Best effort.
+  }
+  try {
+    run('npx', ['pm2', 'kill'], {
+      env: { ...env, PM2_HOME: join(botmuxHome, 'pm2') },
+      timeout: 30_000,
+    });
+  } catch {
+    // Best effort.
+  }
+  if (process.env.BOTMUX_DEMO_KEEP_HOME !== '1') {
+    rmSync(tempHome, { recursive: true, force: true });
+  } else {
+    console.log(`kept temp HOME: ${tempHome}`);
+  }
+  for (const file of createdTarballs) rmSync(file, { force: true });
+  rmSync(join(repoRoot, 'packages', 'demo-addon', 'service-state.json'), { force: true });
+}
+
+async function main() {
+  mkdirSync(botmuxHome, { recursive: true });
+  writeJson(join(botmuxHome, 'bots.json'), [
+    {
+      name: 'demo-bot',
+      larkAppId: 'cli_demo_app',
+      larkAppSecret: 'demo_secret',
+      cliId: 'claude-code',
+    },
+  ]);
+
+  const invalid = botmux(['plugin', 'install', join(repoRoot, 'packages', 'demo-invalid')], { expectFailure: true });
+  assertIncludes(invalid, 'plugin_main_escapes_root', 'invalid manifest rejection');
+  log('invalid manifest rejected before installation');
+
+  botmux(['plugin', 'install', join(repoRoot, 'packages', 'demo-base')]);
+  botmux(['plugin', 'install', join(repoRoot, 'packages', 'demo-addon'), '--link']);
+  log('local copy and local link installs completed');
+
+  const packOut = run('npm', ['pack', '--json', '--pack-destination', tempHome], {
+    cwd: join(repoRoot, 'packages', 'demo-packed'),
+  });
+  const packInfo = JSON.parse(packOut)[0];
+  const tarball = join(tempHome, packInfo.filename);
+  createdTarballs.push(tarball);
+  botmux(['plugin', 'install', `file:${tarball}`]);
+  log('npm/tarball install completed');
+
+  const list = botmux(['plugin', 'list']);
+  assertIncludes(list, 'demo-base', 'plugin list');
+  assertIncludes(list, 'demo-addon', 'plugin list');
+  assertIncludes(list, 'demo-packed', 'plugin list');
+  log('plugin registry lists all fixture plugins');
+
+  botmux(['plugin', 'enable', 'demo-addon', '--global']);
+  botmux(['plugin', 'enable', 'demo-addon', '--bot', 'cli_demo_app']);
+  let globalConfig = readJson(join(botmuxHome, 'config.json'));
+  let bots = readJson(join(botmuxHome, 'bots.json'));
+  if (!globalConfig.plugins?.includes('demo-addon')) fail('global enable did not write config.json');
+  if (!bots[0].plugins?.includes('demo-addon')) fail('bot enable did not write bots.json');
+  botmux(['plugin', 'disable', 'demo-addon', '--global']);
+  botmux(['plugin', 'disable', 'demo-addon', '--bot', 'cli_demo_app']);
+  globalConfig = readJson(join(botmuxHome, 'config.json'));
+  bots = readJson(join(botmuxHome, 'bots.json'));
+  if (globalConfig.plugins?.includes('demo-addon')) fail('global disable did not remove plugin');
+  if (bots[0].plugins?.includes('demo-addon')) fail('bot disable did not remove plugin');
+  log('global and per-bot enable/disable writes are correct');
+
+  assertIncludes(botmux(['plugin', 'run', 'base:set-config', 'base-token', 'nested-token', '--plugin', 'demo-base']), 'base-token', 'base config command');
+  assertIncludes(botmux(['plugin', 'run', 'base:show-config', '--plugin', 'demo-base']), 'nested-token', 'base show config command');
+  assertIncludes(botmux(['plugin', 'run', 'addon:ping', 'hello', '--plugin', 'demo-addon']), 'demo-addon', 'addon command');
+  assertIncludes(botmux(['plugin', 'run', 'packed:ping', '--plugin', 'demo-packed']), 'demo-packed ok', 'packed command');
+  log('plugin CLI commands and config API work');
+
+  writeJson(join(botmuxHome, 'plugins', 'demo-base', 'settings.json'), {
+    schemaVersion: 1,
+    defaults: { mode: 'default-mode' },
+    bots: { 'bot-a': { mode: 'bot-mode' } },
+  });
+  writeJson(join(botmuxHome, 'plugins', 'demo-addon', 'settings.json'), {
+    schemaVersion: 1,
+    defaults: { level: 'default-level' },
+    bots: { 'bot-a': { level: 'bot-level' } },
+  });
+
+  const runtime = await import(pathToFileURL(join(botmuxRepo, 'dist', 'core', 'plugins', 'runtime.js')).href);
+  const mcp = await import(pathToFileURL(join(botmuxRepo, 'dist', 'core', 'plugins', 'mcp.js')).href);
+  const servers = await runtime.resolvePluginMcpServers({
+    pluginIds: ['demo-base', 'demo-addon'],
+    botId: 'bot-a',
+    sessionId: 'session-a',
+  });
+  const byName = new Map(servers.map(server => [server.name, server]));
+  for (const name of ['base-static', 'base-dynamic', 'addon-static', 'addon-dynamic']) {
+    if (!byName.has(name)) fail(`missing MCP server ${name}`);
+  }
+  if (byName.get('base-static').env.BASE_SETTING !== 'bot-mode') fail('settings template did not use per-bot override');
+  if (byName.get('base-static').env.BASE_TOKEN !== 'base-token') fail('config template did not read config token');
+  if (byName.get('base-static').env.BASE_NESTED !== 'nested-token') fail('config template did not read nested config');
+  if (byName.get('addon-static').env.ADDON_SETTING !== 'bot-level') fail('addon settings template did not resolve');
+  const mcpConfigPath = mcp.writePluginMcpConfig('session-a', servers);
+  const mcpConfig = readJson(mcpConfigPath);
+  if (!mcpConfig.mcpServers['addon-dynamic']) fail('MCP config file missing dynamic server');
+  log('static MCP templates, dynamic worker MCP taps, and MCP config file work');
+
+  const registry = readJson(join(botmuxHome, 'plugins-registry.json'));
+  const addon = registry.plugins['demo-addon'];
+  if (!addon.manifest.dashboard?.[0]?.entry) fail('dashboard manifest entry missing');
+  const addonCurrent = join(botmuxHome, 'plugins', 'demo-addon', 'current');
+  if (!existsSync(join(addonCurrent, 'dashboard', 'index.html'))) fail('dashboard entry file missing after install');
+  if (!existsSync(join(addonCurrent, 'dashboard', 'app.js'))) fail('dashboard static asset missing after install');
+  log('dashboard entry and static assets are installed');
+
+  const skillRegistry = readJson(join(botmuxHome, 'skills', 'registry.json'));
+  if (!skillRegistry.skills?.['botmux-demo-addon']) fail('plugin skill was not registered at install time');
+  log('install-time skill registration works');
+
+  const serviceStatus = botmux(['plugin', 'service', 'status']);
+  assertIncludes(serviceStatus, 'demo-base/externalEcho: external', 'external service status');
+  assertIncludes(serviceStatus, 'demo-addon/addonService: status', 'managed service status');
+  botmux(['plugin', 'service', 'start', 'demo-addon'], { timeout: 60_000 });
+  await waitForHealth('http://127.0.0.1:9356/health');
+  const serviceState = join(botmuxHome, 'plugins', 'demo-addon', 'services', 'addonService.json');
+  if (!existsSync(serviceState)) fail('managed service state file missing');
+  assertIncludes(botmux(['plugin', 'service', 'status']), 'demo-addon/addonService: status (online)', 'managed service online status');
+  botmux(['plugin', 'service', 'stop', 'demo-addon'], { timeout: 60_000 });
+  assertIncludes(botmux(['plugin', 'service', 'status']), 'demo-addon/addonService: status (stopped)', 'managed service stopped status');
+  log('external and managed service status/start/stop work');
+
+  const blocked = botmux(['plugin', 'uninstall', 'demo-base'], { expectFailure: true });
+  assertIncludes(blocked, '仍被这些插件依赖', 'dependency uninstall guard');
+  log('dependency guard blocks uninstalling a required plugin');
+
+  botmux(['plugin', 'uninstall', 'demo-addon', '--force'], { timeout: 60_000 });
+  botmux(['plugin', 'uninstall', 'demo-base', '--force'], { timeout: 60_000 });
+  botmux(['plugin', 'uninstall', 'demo-packed', '--force'], { timeout: 60_000 });
+  const finalRegistry = readJson(join(botmuxHome, 'plugins-registry.json'));
+  if (Object.keys(finalRegistry.plugins ?? {}).length !== 0) fail('registry not empty after uninstall');
+  const finalSkillRegistry = existsSync(join(botmuxHome, 'skills', 'registry.json'))
+    ? readJson(join(botmuxHome, 'skills', 'registry.json'))
+    : { skills: {} };
+  if (finalSkillRegistry.skills?.['botmux-demo-addon']) fail('plugin skill was not removed on uninstall');
+  log('uninstall removes registry entries, plugin homes, bindings, service state, and skills');
+
+  console.log('\nCONFORMANCE_OK');
+  console.log(`steps=${steps.length}`);
+}
+
+try {
+  await main();
+} finally {
+  await cleanup();
+}

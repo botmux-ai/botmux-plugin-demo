@@ -1,0 +1,3 @@
+service-state.json
+*.tgz
+node_modules/

@@ -1,0 +1,19 @@
+{
+  "name": "@botmux/plugin-demo-packed",
+  "version": "0.1.0",
+  "description": "Tarball fixture plugin for botmux npm install path conformance tests.",
+  "type": "module",
+  "keywords": [
+    "botmux-plugin"
+  ],
+  "botmux": {
+    "schemaVersion": 1,
+    "id": "demo-packed",
+    "displayName": "Demo Packed",
+    "main": "./dist/plugin.js",
+    "hooks": [
+      "cli"
+    ]
+  },
+  "license": "MIT"
+}

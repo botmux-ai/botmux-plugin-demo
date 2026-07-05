@@ -1,7 +1,6 @@
 const surfaceModules = {
   cli: () => import('./surfaces/cli.js'),
   worker: () => import('./surfaces/worker.js'),
-  dashboard: () => import('./surfaces/dashboard.js'),
 };
 
 export default {

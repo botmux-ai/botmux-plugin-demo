@@ -1,0 +1,53 @@
+{
+  "name": "@botmux/plugin-demo-base",
+  "version": "0.1.0",
+  "description": "Base fixture plugin for botmux plugin conformance tests.",
+  "type": "module",
+  "keywords": [
+    "botmux-plugin"
+  ],
+  "peerDependencies": {
+    "botmux": ">=0.0.0"
+  },
+  "botmux": {
+    "schemaVersion": 1,
+    "id": "demo-base",
+    "displayName": "Demo Base",
+    "main": "./dist/plugin.js",
+    "hooks": [
+      "cli",
+      "worker"
+    ],
+    "capabilities": [
+      "filesystem:pluginDir",
+      "network:localhost"
+    ],
+    "services": {
+      "externalEcho": {
+        "scope": "host",
+        "mode": "external",
+        "port": 9357,
+        "healthUrl": "http://127.0.0.1:9357/health",
+        "description": "External service declaration; botmux reports it but does not manage it."
+      }
+    },
+    "mcp": [
+      {
+        "name": "base-static",
+        "command": [
+          "node",
+          "./dist/mcp-server.js",
+          "--session",
+          "${sessionId}"
+        ],
+        "env": {
+          "BASE_BOT": "${botId}",
+          "BASE_SETTING": "${plugin.settings.mode}",
+          "BASE_TOKEN": "${plugin.config.token}",
+          "BASE_NESTED": "${plugin.config.nested.value}"
+        }
+      }
+    ]
+  },
+  "license": "MIT"
+}
