@@ -389,11 +389,22 @@ async function main() {
   const dashboardAsset = dashboardRequest(dashboardUrl, '/plugins/demo-addon/dashboard/index.html');
   const dashboardHtml = await fetchOk(dashboardAsset.href, 'text', dashboardAsset.init);
   assertIncludes(dashboardHtml, 'Demo Addon', 'dashboard static HTML');
+  const beforeDefaultRestart = await fetchOk('http://127.0.0.1:9356/health', 'json');
   botmux(['restart'], { timeout: 120_000 });
   await waitForHealth('http://127.0.0.1:9356/health');
+  const afterDefaultRestart = await fetchOk('http://127.0.0.1:9356/health', 'json');
+  if (afterDefaultRestart.pid !== beforeDefaultRestart.pid) {
+    fail(`default botmux restart should not restart managed plugin service: ${beforeDefaultRestart.pid} -> ${afterDefaultRestart.pid}`);
+  }
+  botmux(['restart', '--include-plugin-services'], { timeout: 120_000 });
+  await waitForHealth('http://127.0.0.1:9356/health');
+  const afterServiceRestart = await fetchOk('http://127.0.0.1:9356/health', 'json');
+  if (afterServiceRestart.pid === afterDefaultRestart.pid) {
+    fail(`botmux restart --include-plugin-services should restart managed plugin service: pid stayed ${afterServiceRestart.pid}`);
+  }
   botmux(['stop'], { timeout: 120_000 });
   assertIncludes(botmux(['plugin', 'service', 'status']), 'demo-addon/addonService: status (stopped)', 'managed service stopped after botmux stop');
-  log('botmux start/restart/stop service lifecycle and dashboard HTTP routes work');
+  log('botmux start/stop service lifecycle, default restart preservation, explicit service restart, and dashboard HTTP routes work');
 
   const blocked = botmux(['plugin', 'uninstall', 'demo-base'], { expectFailure: true });
   assertIncludes(blocked, '仍被这些插件依赖', 'dependency uninstall guard');
