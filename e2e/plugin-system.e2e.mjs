@@ -311,7 +311,9 @@ async function main() {
 
   const serviceStatus = botmux(['plugin', 'service', 'status']);
   assertIncludes(serviceStatus, 'demo-base/externalEcho: external', 'external service status');
+  assertIncludes(serviceStatus, 'url=http://127.0.0.1:9357/', 'external service open url');
   assertIncludes(serviceStatus, 'demo-addon/addonService: status', 'managed service status');
+  assertIncludes(serviceStatus, 'url=http://127.0.0.1:9356/', 'managed service open url');
   botmux(['plugin', 'service', 'start', 'demo-addon'], { timeout: 60_000 });
   await waitForHealth('http://127.0.0.1:9356/health');
   const firstServiceHealth = await fetchOk('http://127.0.0.1:9356/health', 'json');
@@ -322,7 +324,9 @@ async function main() {
   }
   const serviceState = join(botmuxHome, 'plugins', 'demo-addon', 'services', 'addonService.json');
   if (!existsSync(serviceState)) fail('managed service state file missing');
-  assertIncludes(botmux(['plugin', 'service', 'status']), 'demo-addon/addonService: status (online)', 'managed service online status');
+  const onlineServiceStatus = botmux(['plugin', 'service', 'status']);
+  assertIncludes(onlineServiceStatus, 'demo-addon/addonService: status (online)', 'managed service online status');
+  assertIncludes(onlineServiceStatus, 'url=http://127.0.0.1:9356/', 'managed service online open url');
   botmux(['plugin', 'service', 'stop', 'demo-addon'], { timeout: 60_000 });
   assertIncludes(botmux(['plugin', 'service', 'status']), 'demo-addon/addonService: status (stopped)', 'managed service stopped status');
   log('external and managed service status/start/stop work, and start ensure is idempotent');
@@ -356,6 +360,9 @@ async function main() {
   const onlineReport = managedAddon()?.serviceReports?.find(report => report.serviceName === 'addonService');
   if (!onlineReport || onlineReport.status !== 'online') {
     fail(`plugin management API did not report online service: ${JSON.stringify(pluginManagement)}`);
+  }
+  if (onlineReport.openUrl !== 'http://127.0.0.1:9356/') {
+    fail(`plugin management API did not report openUrl: ${JSON.stringify(pluginManagement)}`);
   }
   pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/global', {
     method: 'PUT',
