@@ -22,7 +22,7 @@ const server = createServer((req, res) => {
   res.end('botmux demo addon service\n');
 });
 
-server.listen(port, '127.0.0.1');
+server.listen(port, '0.0.0.0');
 
 function shutdown() {
   server.close(() => process.exit(0));

@@ -52,6 +52,12 @@ process.env.HOME = tempHome;
 process.env.BOTMUX_DASHBOARD_HOST = env.BOTMUX_DASHBOARD_HOST;
 process.env.BOTMUX_DASHBOARD_PORT = env.BOTMUX_DASHBOARD_PORT;
 
+const { config: botmuxConfig } = await import(pathToFileURL(join(botmuxRepo, 'dist', 'config.js')).href);
+const serviceHost = botmuxConfig.dashboard.externalHost;
+const serviceOpenUrl = port => `http://${serviceHost}:${port}/`;
+const serviceHealthUrl = port => `http://${serviceHost}:${port}/health`;
+const localServiceHealthUrl = port => `http://127.0.0.1:${port}/health`;
+
 const createdTarballs = [];
 const steps = [];
 
@@ -311,14 +317,14 @@ async function main() {
 
   const serviceStatus = botmux(['plugin', 'service', 'status']);
   assertIncludes(serviceStatus, 'demo-base/externalEcho: external', 'external service status');
-  assertIncludes(serviceStatus, 'url=http://127.0.0.1:9357/', 'external service open url');
+  assertIncludes(serviceStatus, `url=${serviceOpenUrl(9357)}`, 'external service open url');
   assertIncludes(serviceStatus, 'demo-addon/addonService: status', 'managed service status');
-  assertIncludes(serviceStatus, 'url=http://127.0.0.1:9356/', 'managed service open url');
+  assertIncludes(serviceStatus, `url=${serviceOpenUrl(9356)}`, 'managed service open url');
   botmux(['plugin', 'service', 'start', 'demo-addon'], { timeout: 60_000 });
-  await waitForHealth('http://127.0.0.1:9356/health');
-  const firstServiceHealth = await fetchOk('http://127.0.0.1:9356/health', 'json');
+  await waitForHealth(localServiceHealthUrl(9356));
+  const firstServiceHealth = await fetchOk(localServiceHealthUrl(9356), 'json');
   botmux(['plugin', 'service', 'start', 'demo-addon'], { timeout: 60_000 });
-  const secondServiceHealth = await fetchOk('http://127.0.0.1:9356/health', 'json');
+  const secondServiceHealth = await fetchOk(localServiceHealthUrl(9356), 'json');
   if (secondServiceHealth.pid !== firstServiceHealth.pid) {
     fail(`managed service ensure should be idempotent: ${firstServiceHealth.pid} -> ${secondServiceHealth.pid}`);
   }
@@ -326,14 +332,14 @@ async function main() {
   if (!existsSync(serviceState)) fail('managed service state file missing');
   const onlineServiceStatus = botmux(['plugin', 'service', 'status']);
   assertIncludes(onlineServiceStatus, 'demo-addon/addonService: status (online)', 'managed service online status');
-  assertIncludes(onlineServiceStatus, 'url=http://127.0.0.1:9356/', 'managed service online open url');
+  assertIncludes(onlineServiceStatus, `url=${serviceOpenUrl(9356)}`, 'managed service online open url');
   botmux(['plugin', 'service', 'stop', 'demo-addon'], { timeout: 60_000 });
   assertIncludes(botmux(['plugin', 'service', 'status']), 'demo-addon/addonService: status (stopped)', 'managed service stopped status');
   log('external and managed service status/start/stop work, and start ensure is idempotent');
 
   writeJson(join(botmuxHome, 'bots.json'), []);
   botmux(['start'], { timeout: 120_000 });
-  await waitForHealth('http://127.0.0.1:9356/health');
+  assertIncludes(botmux(['plugin', 'service', 'status']), 'demo-addon/addonService: status (stopped)', 'default botmux start preserves stopped managed service');
   await waitForFile(join(botmuxHome, '.dashboard-secret'), 'dashboard secret');
   await waitForFile(join(botmuxHome, '.dashboard-port'), 'dashboard port file');
   const dashboardUrl = botmux(['dashboard'], { timeout: 60_000 }).split(/\s+/).find(part => part.startsWith('http'));
@@ -358,10 +364,10 @@ async function main() {
     fail(`plugin management API did not list bots.json bot: ${JSON.stringify(pluginManagement)}`);
   }
   const onlineReport = managedAddon()?.serviceReports?.find(report => report.serviceName === 'addonService');
-  if (!onlineReport || onlineReport.status !== 'online') {
-    fail(`plugin management API did not report online service: ${JSON.stringify(pluginManagement)}`);
+  if (!onlineReport || onlineReport.status !== 'stopped') {
+    fail(`plugin management API did not report stopped service before manual start: ${JSON.stringify(pluginManagement)}`);
   }
-  if (onlineReport.openUrl !== 'http://127.0.0.1:9356/') {
+  if (onlineReport.openUrl !== serviceOpenUrl(9356) || onlineReport.healthUrl !== serviceHealthUrl(9356)) {
     fail(`plugin management API did not report openUrl: ${JSON.stringify(pluginManagement)}`);
   }
   pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/global', {
@@ -393,7 +399,7 @@ async function main() {
     fail(`dashboard service stop did not stop addon service: ${JSON.stringify(pluginManagement)}`);
   }
   pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/services/start', { method: 'POST' });
-  await waitForHealth('http://127.0.0.1:9356/health');
+  await waitForHealth(localServiceHealthUrl(9356));
   if (managedAddon()?.serviceReports?.find(report => report.serviceName === 'addonService')?.status !== 'online') {
     fail(`dashboard service start did not start addon service: ${JSON.stringify(pluginManagement)}`);
   }
@@ -402,16 +408,16 @@ async function main() {
   const dashboardAsset = dashboardRequest(dashboardUrl, '/plugins/demo-addon/dashboard/index.html');
   const dashboardHtml = await fetchOk(dashboardAsset.href, 'text', dashboardAsset.init);
   assertIncludes(dashboardHtml, 'Demo Addon', 'dashboard static HTML');
-  const beforeDefaultRestart = await fetchOk('http://127.0.0.1:9356/health', 'json');
+  const beforeDefaultRestart = await fetchOk(localServiceHealthUrl(9356), 'json');
   botmux(['restart'], { timeout: 120_000 });
-  await waitForHealth('http://127.0.0.1:9356/health');
-  const afterDefaultRestart = await fetchOk('http://127.0.0.1:9356/health', 'json');
+  await waitForHealth(localServiceHealthUrl(9356));
+  const afterDefaultRestart = await fetchOk(localServiceHealthUrl(9356), 'json');
   if (afterDefaultRestart.pid !== beforeDefaultRestart.pid) {
     fail(`default botmux restart should not restart managed plugin service: ${beforeDefaultRestart.pid} -> ${afterDefaultRestart.pid}`);
   }
   botmux(['restart', '--include-plugin-services'], { timeout: 120_000 });
-  await waitForHealth('http://127.0.0.1:9356/health');
-  const afterServiceRestart = await fetchOk('http://127.0.0.1:9356/health', 'json');
+  await waitForHealth(localServiceHealthUrl(9356));
+  const afterServiceRestart = await fetchOk(localServiceHealthUrl(9356), 'json');
   if (afterServiceRestart.pid === afterDefaultRestart.pid) {
     fail(`botmux restart --include-plugin-services should restart managed plugin service: pid stayed ${afterServiceRestart.pid}`);
   }
@@ -419,7 +425,10 @@ async function main() {
   assertIncludes(botmux(['plugin', 'service', 'status']), 'demo-addon/addonService: status (online)', 'managed service preserved after default botmux stop');
   botmux(['stop', '--include-plugin-services'], { timeout: 120_000 });
   assertIncludes(botmux(['plugin', 'service', 'status']), 'demo-addon/addonService: status (stopped)', 'managed service stopped after explicit botmux stop');
-  log('botmux start/stop service lifecycle, default stop/restart preservation, explicit service stop/restart, and dashboard HTTP routes work');
+  botmux(['start', '--include-plugin-services'], { timeout: 120_000 });
+  await waitForHealth(localServiceHealthUrl(9356));
+  assertIncludes(botmux(['plugin', 'service', 'status']), 'demo-addon/addonService: status (online)', 'managed service started after explicit botmux start');
+  log('default botmux lifecycle preserves plugin services, explicit include starts/stops/restarts services, and dashboard HTTP routes work');
 
   const blocked = botmux(['plugin', 'uninstall', 'demo-base'], { expectFailure: true });
   assertIncludes(blocked, '仍被这些插件依赖', 'dependency uninstall guard');
