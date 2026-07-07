@@ -1,9 +1,10 @@
 # botmux-plugin-demo
 
-This repository is the conformance fixture for the current botmux plugin
-system. It is intentionally multi-package so one script can exercise copy
-install, link install, npm/tarball install, dependencies, static declarations,
-runtime `apply(api, ctx)`, service lifecycle, and uninstall cleanup.
+This repository is the conformance fixture and plugin-owned E2E suite for the
+current botmux plugin system. It is intentionally multi-package so the E2E test
+can exercise copy install, link install, npm/tarball install, dependencies,
+static declarations, runtime `apply(api, ctx)`, service lifecycle, and uninstall
+cleanup.
 
 ## Packages
 
@@ -27,17 +28,19 @@ runtime `apply(api, ctx)`, service lifecycle, and uninstall cleanup.
 - `packages/demo-invalid`
   - invalid manifest fixture used to verify installer rejection
 
-## Run
+## E2E
 
-Build botmux first, then run the conformance script:
+The plugin E2E lives under `e2e/`, next to the fixture plugins it validates.
+Build botmux first, then run:
 
 ```bash
 cd /root/claude-workspace/botmux
 pnpm build
 
 cd /root/claude-workspace/botmux-plugin-demo
-npm run conformance -- --botmux-repo /root/claude-workspace/botmux
+npm run e2e -- --botmux-repo /root/claude-workspace/botmux
 ```
 
-The script uses an isolated temporary `HOME`, starts plugin managed services
-under that temporary botmux PM2 home, and stops them before exit.
+`npm run conformance` is kept as a compatibility alias for the same E2E entry.
+The test uses an isolated temporary `HOME`, starts plugin managed services under
+that temporary botmux PM2 home, and stops them before exit.
