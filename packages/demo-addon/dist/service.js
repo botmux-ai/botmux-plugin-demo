@@ -6,7 +6,12 @@ if (process.argv.includes('--check')) {
   process.exit(0);
 }
 
-const port = Number(process.env.PORT ?? 9356);
+function argValue(flag) {
+  const index = process.argv.indexOf(flag);
+  return index >= 0 ? process.argv[index + 1] : undefined;
+}
+
+const port = Number(argValue('--port') ?? process.env.PORT ?? 9356);
 const startedAt = new Date().toISOString();
 const statePath = join(process.cwd(), 'service-state.json');
 

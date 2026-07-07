@@ -22,15 +22,6 @@
       "filesystem:pluginDir",
       "network:localhost"
     ],
-    "services": {
-      "externalEcho": {
-        "scope": "host",
-        "mode": "external",
-        "port": 9357,
-        "healthUrl": "http://127.0.0.1:9357/health",
-        "description": "External service declaration; botmux reports it but does not manage it."
-      }
-    },
     "mcp": [
       {
         "name": "base-static",

@@ -40,19 +40,8 @@
         "entry": "./dashboard/index.html"
       }
     ],
-    "services": {
-      "addonService": {
-        "scope": "host",
-        "mode": "managed",
-        "command": [
-          "node",
-          "./dist/service.js"
-        ],
-        "port": 9356,
-        "healthUrl": "http://127.0.0.1:9356/health",
-        "openUrl": "http://127.0.0.1:9356/",
-        "description": "Managed service used to validate botmux start/stop service hooks."
-      }
+    "service": {
+      "mode": "manual"
     },
     "mcp": [
       {

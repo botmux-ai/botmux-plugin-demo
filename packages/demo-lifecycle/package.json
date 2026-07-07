@@ -1,0 +1,26 @@
+{
+  "name": "@botmux/plugin-demo-lifecycle",
+  "version": "0.1.0",
+  "description": "Lifecycle service fixture plugin for botmux plugin conformance tests.",
+  "type": "module",
+  "keywords": [
+    "botmux-plugin"
+  ],
+  "peerDependencies": {
+    "botmux": ">=0.0.0"
+  },
+  "botmux": {
+    "schemaVersion": 1,
+    "id": "demo-lifecycle",
+    "displayName": "Demo Lifecycle Service",
+    "main": "./dist/plugin.js",
+    "capabilities": [
+      "filesystem:pluginDir",
+      "network:localhost"
+    ],
+    "service": {
+      "mode": "lifecycle"
+    }
+  },
+  "license": "MIT"
+}
