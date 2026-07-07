@@ -1,12 +1,14 @@
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
+  lstatSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -24,14 +26,31 @@ if (!existsSync(botmuxCli)) {
   throw new Error(`botmux dist CLI not found: ${botmuxCli}. Run "pnpm build" in the botmux repo first.`);
 }
 
+async function findFreePort() {
+  return new Promise((resolvePort, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address ? address.port : 0;
+      server.close(() => resolvePort(port));
+    });
+  });
+}
+
 const tempHome = mkdtempSync(join(tmpdir(), 'botmux-plugin-demo-'));
 const botmuxHome = join(tempHome, '.botmux');
+const dashboardPort = String(await findFreePort());
 const env = {
   ...process.env,
   HOME: tempHome,
   BOTMUX_REQUIRE_MENTION_DECISION: 'false',
+  BOTMUX_DASHBOARD_HOST: '127.0.0.1',
+  BOTMUX_DASHBOARD_PORT: dashboardPort,
 };
 process.env.HOME = tempHome;
+process.env.BOTMUX_DASHBOARD_HOST = env.BOTMUX_DASHBOARD_HOST;
+process.env.BOTMUX_DASHBOARD_PORT = env.BOTMUX_DASHBOARD_PORT;
 
 const createdTarballs = [];
 const steps = [];
@@ -79,6 +98,12 @@ function assertIncludes(text, needle, label) {
   if (!text.includes(needle)) fail(`${label} missing ${JSON.stringify(needle)}\n${text}`);
 }
 
+function assertJsonPath(value, path, expected, label) {
+  let current = value;
+  for (const part of path.split('.')) current = current?.[part];
+  if (current !== expected) fail(`${label}: expected ${path}=${JSON.stringify(expected)}, got ${JSON.stringify(current)}`);
+}
+
 async function waitForHealth(url, timeoutMs = 8000) {
   const deadline = Date.now() + timeoutMs;
   let lastError = '';
@@ -93,6 +118,32 @@ async function waitForHealth(url, timeoutMs = 8000) {
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   fail(`service health failed: ${lastError}`);
+}
+
+async function waitForFile(path, label, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (existsSync(path)) return;
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  fail(`${label} did not appear: ${path}`);
+}
+
+async function fetchOk(url, kind = 'text', init = {}) {
+  const response = await fetch(url, { ...init, signal: AbortSignal.timeout(5000) });
+  if (!response.ok) fail(`GET ${url} returned ${response.status}`);
+  return kind === 'json' ? response.json() : response.text();
+}
+
+function dashboardRequest(dashboardUrl, pathname) {
+  const source = new URL(dashboardUrl);
+  const url = new URL(`http://127.0.0.1:${source.port || dashboardPort}${pathname}`);
+  const token = source.searchParams.get('t');
+  if (!token) fail(`dashboard URL missing token: ${dashboardUrl}`);
+  return {
+    href: url.href,
+    init: { headers: { cookie: `botmux_dashboard_token=${token}` } },
+  };
 }
 
 async function cleanup() {
@@ -135,6 +186,7 @@ async function main() {
 
   botmux(['plugin', 'install', join(repoRoot, 'packages', 'demo-base')]);
   botmux(['plugin', 'install', join(repoRoot, 'packages', 'demo-addon'), '--link']);
+  botmux(['plugin', 'install', join(repoRoot, 'packages', 'demo-conflict')]);
   log('local copy and local link installs completed');
 
   const packOut = run('npm', ['pack', '--json', '--pack-destination', tempHome], {
@@ -149,8 +201,21 @@ async function main() {
   const list = botmux(['plugin', 'list']);
   assertIncludes(list, 'demo-base', 'plugin list');
   assertIncludes(list, 'demo-addon', 'plugin list');
+  assertIncludes(list, 'demo-conflict', 'plugin list');
   assertIncludes(list, 'demo-packed', 'plugin list');
   log('plugin registry lists all fixture plugins');
+
+  const installRegistry = readJson(join(botmuxHome, 'plugins-registry.json'));
+  assertJsonPath(installRegistry, 'plugins.demo-base.source.type', 'local', 'demo-base source type');
+  assertJsonPath(installRegistry, 'plugins.demo-addon.source.type', 'local', 'demo-addon source type');
+  assertJsonPath(installRegistry, 'plugins.demo-packed.source.type', 'npm', 'demo-packed source type');
+  if (lstatSync(join(botmuxHome, 'plugins', 'demo-base', 'versions', '0.1.0', 'package')).isSymbolicLink()) {
+    fail('demo-base copy install unexpectedly used a symlink');
+  }
+  if (!lstatSync(join(botmuxHome, 'plugins', 'demo-addon', 'versions', '0.1.0', 'package')).isSymbolicLink()) {
+    fail('demo-addon link install did not use a symlink');
+  }
+  log('install source metadata and copy/link layouts are correct');
 
   botmux(['plugin', 'enable', 'demo-addon', '--global']);
   botmux(['plugin', 'enable', 'demo-addon', '--bot', 'cli_demo_app']);
@@ -158,6 +223,11 @@ async function main() {
   let bots = readJson(join(botmuxHome, 'bots.json'));
   if (!globalConfig.plugins?.includes('demo-addon')) fail('global enable did not write config.json');
   if (!bots[0].plugins?.includes('demo-addon')) fail('bot enable did not write bots.json');
+  const effective = await import(pathToFileURL(join(botmuxRepo, 'dist', 'core', 'plugins', 'effective.js')).href);
+  const enabledEffective = effective.resolveEffectivePluginIds(bots[0], globalConfig);
+  if (JSON.stringify(enabledEffective) !== JSON.stringify(['demo-addon'])) {
+    fail(`effective plugin ids should dedupe global+bot bindings, got ${JSON.stringify(enabledEffective)}`);
+  }
   botmux(['plugin', 'disable', 'demo-addon', '--global']);
   botmux(['plugin', 'disable', 'demo-addon', '--bot', 'cli_demo_app']);
   globalConfig = readJson(join(botmuxHome, 'config.json'));
@@ -171,6 +241,10 @@ async function main() {
   assertIncludes(botmux(['plugin', 'run', 'addon:ping', 'hello', '--plugin', 'demo-addon']), 'demo-addon', 'addon command');
   assertIncludes(botmux(['plugin', 'run', 'packed:ping', '--plugin', 'demo-packed']), 'demo-packed ok', 'packed command');
   log('plugin CLI commands and config API work');
+
+  const cliConflict = botmux(['plugin', 'run', 'addon:ping'], { expectFailure: true });
+  assertIncludes(cliConflict, '插件 CLI 命令冲突', 'CLI conflict detection');
+  log('plugin CLI command conflict detection works');
 
   writeJson(join(botmuxHome, 'plugins', 'demo-base', 'settings.json'), {
     schemaVersion: 1,
@@ -186,7 +260,7 @@ async function main() {
   const runtime = await import(pathToFileURL(join(botmuxRepo, 'dist', 'core', 'plugins', 'runtime.js')).href);
   const mcp = await import(pathToFileURL(join(botmuxRepo, 'dist', 'core', 'plugins', 'mcp.js')).href);
   const servers = await runtime.resolvePluginMcpServers({
-    pluginIds: ['demo-base', 'demo-addon'],
+    pluginIds: ['demo-addon'],
     botId: 'bot-a',
     sessionId: 'session-a',
   });
@@ -201,7 +275,16 @@ async function main() {
   const mcpConfigPath = mcp.writePluginMcpConfig('session-a', servers);
   const mcpConfig = readJson(mcpConfigPath);
   if (!mcpConfig.mcpServers['addon-dynamic']) fail('MCP config file missing dynamic server');
-  log('static MCP templates, dynamic worker MCP taps, and MCP config file work');
+  const mcpConflict = await runtime.resolvePluginMcpServers({
+    pluginIds: ['demo-base', 'demo-conflict'],
+    botId: 'bot-a',
+    sessionId: 'session-conflict',
+  }).then(
+    () => '',
+    error => error?.message ?? String(error),
+  );
+  assertIncludes(mcpConflict, 'plugin_mcp_name_conflict:base-static', 'MCP conflict detection');
+  log('dependency MCP expansion, static templates, dynamic taps, config output, and conflict detection work');
 
   const registry = readJson(join(botmuxHome, 'plugins-registry.json'));
   const addon = registry.plugins['demo-addon'];
@@ -227,10 +310,32 @@ async function main() {
   assertIncludes(botmux(['plugin', 'service', 'status']), 'demo-addon/addonService: status (stopped)', 'managed service stopped status');
   log('external and managed service status/start/stop work');
 
+  writeJson(join(botmuxHome, 'bots.json'), []);
+  botmux(['start'], { timeout: 120_000 });
+  await waitForHealth('http://127.0.0.1:9356/health');
+  await waitForFile(join(botmuxHome, '.dashboard-secret'), 'dashboard secret');
+  await waitForFile(join(botmuxHome, '.dashboard-port'), 'dashboard port file');
+  const dashboardUrl = botmux(['dashboard'], { timeout: 60_000 }).split(/\s+/).find(part => part.startsWith('http'));
+  if (!dashboardUrl) fail('botmux dashboard did not return a URL');
+  const dashboardApi = dashboardRequest(dashboardUrl, '/api/plugins/dashboard');
+  const dashboardPayload = await fetchOk(dashboardApi.href, 'json', dashboardApi.init);
+  if (!dashboardPayload.plugins?.some(entry => entry.pluginId === 'demo-addon' && entry.id === 'demo-addon')) {
+    fail(`dashboard API did not list demo-addon: ${JSON.stringify(dashboardPayload)}`);
+  }
+  const dashboardAsset = dashboardRequest(dashboardUrl, '/plugins/demo-addon/dashboard/index.html');
+  const dashboardHtml = await fetchOk(dashboardAsset.href, 'text', dashboardAsset.init);
+  assertIncludes(dashboardHtml, 'Demo Addon', 'dashboard static HTML');
+  botmux(['restart'], { timeout: 120_000 });
+  await waitForHealth('http://127.0.0.1:9356/health');
+  botmux(['stop'], { timeout: 120_000 });
+  assertIncludes(botmux(['plugin', 'service', 'status']), 'demo-addon/addonService: status (stopped)', 'managed service stopped after botmux stop');
+  log('botmux start/restart/stop service lifecycle and dashboard HTTP routes work');
+
   const blocked = botmux(['plugin', 'uninstall', 'demo-base'], { expectFailure: true });
   assertIncludes(blocked, '仍被这些插件依赖', 'dependency uninstall guard');
   log('dependency guard blocks uninstalling a required plugin');
 
+  botmux(['plugin', 'uninstall', 'demo-conflict', '--force'], { timeout: 60_000 });
   botmux(['plugin', 'uninstall', 'demo-addon', '--force'], { timeout: 60_000 });
   botmux(['plugin', 'uninstall', 'demo-base', '--force'], { timeout: 60_000 });
   botmux(['plugin', 'uninstall', 'demo-packed', '--force'], { timeout: 60_000 });

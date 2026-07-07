@@ -14,10 +14,12 @@ Covered behavior:
 
 - local copy, local link, and npm/tarball installs
 - invalid manifest rejection
-- plugin list, global enable/disable, and per-bot enable/disable
+- install source metadata and copy/link filesystem layout
+- plugin list, global enable/disable, per-bot enable/disable, and effective set dedupe
 - plugin CLI commands and plugin config API
-- static MCP templates, dynamic worker MCP taps, and MCP config file output
-- dashboard entry/static asset installation
+- CLI command conflict detection
+- dependency MCP expansion, static MCP templates, dynamic worker MCP taps, MCP conflict detection, and MCP config file output
+- dashboard entry/static asset installation and authenticated dashboard HTTP routes
 - install-time skill registration and uninstall cleanup
-- external/managed service status, start, and stop
+- external/managed service status, direct service start/stop, and `botmux start/restart/stop` service lifecycle
 - plugin dependency uninstall guard

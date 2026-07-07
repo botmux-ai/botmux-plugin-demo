@@ -1,0 +1,28 @@
+{
+  "name": "@botmux/plugin-demo-conflict",
+  "version": "0.1.0",
+  "description": "Conflict fixture plugin for botmux plugin E2E tests.",
+  "type": "module",
+  "keywords": [
+    "botmux-plugin"
+  ],
+  "botmux": {
+    "schemaVersion": 1,
+    "id": "demo-conflict",
+    "displayName": "Demo Conflict",
+    "main": "./dist/plugin.js",
+    "hooks": [
+      "cli"
+    ],
+    "mcp": [
+      {
+        "name": "base-static",
+        "command": [
+          "node",
+          "./dist/conflict-mcp.js"
+        ]
+      }
+    ]
+  },
+  "license": "MIT"
+}

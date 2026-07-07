@@ -25,6 +25,8 @@ cleanup.
   - static and dynamic MCP declarations
 - `packages/demo-packed`
   - npm/tarball install fixture
+- `packages/demo-conflict`
+  - CLI command and MCP name conflict fixture
 - `packages/demo-invalid`
   - invalid manifest fixture used to verify installer rejection
 
