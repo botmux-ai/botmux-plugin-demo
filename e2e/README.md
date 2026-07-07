@@ -19,7 +19,7 @@ Covered behavior:
 - plugin CLI commands and plugin config API
 - CLI command conflict detection
 - dependency MCP expansion, static MCP templates, dynamic worker MCP taps, MCP conflict detection, and MCP config file output
-- dashboard entry/static asset installation and authenticated dashboard HTTP routes
+- dashboard entry/static asset installation, authenticated dashboard HTTP routes, and dashboard plugin management API
 - install-time skill registration and uninstall cleanup
 - external/managed service status, direct service start/stop, and `botmux start/restart/stop` service lifecycle
 - plugin dependency uninstall guard

@@ -146,6 +146,17 @@ function dashboardRequest(dashboardUrl, pathname) {
   };
 }
 
+async function fetchDashboardJson(dashboardUrl, pathname, init = {}) {
+  const request = dashboardRequest(dashboardUrl, pathname);
+  return fetchOk(request.href, 'json', {
+    ...init,
+    headers: {
+      ...request.init.headers,
+      ...(init.headers ?? {}),
+    },
+  });
+}
+
 async function cleanup() {
   try {
     botmux(['plugin', 'service', 'stop', '--all'], { timeout: 30_000 });
@@ -322,6 +333,59 @@ async function main() {
   if (!dashboardPayload.plugins?.some(entry => entry.pluginId === 'demo-addon' && entry.id === 'demo-addon')) {
     fail(`dashboard API did not list demo-addon: ${JSON.stringify(dashboardPayload)}`);
   }
+  writeJson(join(botmuxHome, 'bots.json'), [
+    {
+      name: 'demo-bot',
+      larkAppId: 'cli_demo_app',
+      larkAppSecret: 'demo_secret',
+      cliId: 'claude-code',
+    },
+  ]);
+  let pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins');
+  const managedAddon = () => pluginManagement.plugins?.find(plugin => plugin.id === 'demo-addon');
+  if (!managedAddon()) fail(`plugin management API did not list demo-addon: ${JSON.stringify(pluginManagement)}`);
+  if (!pluginManagement.bots?.some(bot => bot.larkAppId === 'cli_demo_app')) {
+    fail(`plugin management API did not list bots.json bot: ${JSON.stringify(pluginManagement)}`);
+  }
+  const onlineReport = managedAddon()?.serviceReports?.find(report => report.serviceName === 'addonService');
+  if (!onlineReport || onlineReport.status !== 'online') {
+    fail(`plugin management API did not report online service: ${JSON.stringify(pluginManagement)}`);
+  }
+  pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/global', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ enabled: true }),
+  });
+  if (!managedAddon()?.enabledGlobal) fail('dashboard global toggle did not enable demo-addon');
+  pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/bots/cli_demo_app', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ enabled: true }),
+  });
+  if (!managedAddon()?.enabledBots?.includes('cli_demo_app')) fail('dashboard bot toggle did not enable demo-addon');
+  pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/bots/cli_demo_app', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ enabled: false }),
+  });
+  if (managedAddon()?.enabledBots?.includes('cli_demo_app')) fail('dashboard bot toggle did not disable demo-addon');
+  pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/global', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ enabled: false }),
+  });
+  if (managedAddon()?.enabledGlobal) fail('dashboard global toggle did not disable demo-addon');
+  pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/services/stop', { method: 'POST' });
+  if (managedAddon()?.serviceReports?.find(report => report.serviceName === 'addonService')?.status !== 'stopped') {
+    fail(`dashboard service stop did not stop addon service: ${JSON.stringify(pluginManagement)}`);
+  }
+  pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/services/start', { method: 'POST' });
+  await waitForHealth('http://127.0.0.1:9356/health');
+  if (managedAddon()?.serviceReports?.find(report => report.serviceName === 'addonService')?.status !== 'online') {
+    fail(`dashboard service start did not start addon service: ${JSON.stringify(pluginManagement)}`);
+  }
+  writeJson(join(botmuxHome, 'bots.json'), []);
+  log('dashboard plugin management API lists plugins, toggles bindings, and controls managed service');
   const dashboardAsset = dashboardRequest(dashboardUrl, '/plugins/demo-addon/dashboard/index.html');
   const dashboardHtml = await fetchOk(dashboardAsset.href, 'text', dashboardAsset.init);
   assertIncludes(dashboardHtml, 'Demo Addon', 'dashboard static HTML');
