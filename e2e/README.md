@@ -21,5 +21,5 @@ Covered behavior:
 - dependency MCP expansion, static MCP templates, dynamic worker MCP taps, MCP conflict detection, and MCP config file output
 - dashboard entry/static asset installation, authenticated dashboard HTTP routes, and dashboard plugin management API
 - install-time skill registration and uninstall cleanup
-- external/managed service status, idempotent direct service start/stop, default restart preservation, explicit restart, and `botmux start/stop` service lifecycle
+- external/managed service status, idempotent direct service start/stop, default stop/restart preservation, explicit stop/restart, and `botmux start/stop` service lifecycle
 - plugin dependency uninstall guard

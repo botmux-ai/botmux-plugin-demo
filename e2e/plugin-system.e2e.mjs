@@ -409,8 +409,10 @@ async function main() {
     fail(`botmux restart --include-plugin-services should restart managed plugin service: pid stayed ${afterServiceRestart.pid}`);
   }
   botmux(['stop'], { timeout: 120_000 });
-  assertIncludes(botmux(['plugin', 'service', 'status']), 'demo-addon/addonService: status (stopped)', 'managed service stopped after botmux stop');
-  log('botmux start/stop service lifecycle, default restart preservation, explicit service restart, and dashboard HTTP routes work');
+  assertIncludes(botmux(['plugin', 'service', 'status']), 'demo-addon/addonService: status (online)', 'managed service preserved after default botmux stop');
+  botmux(['stop', '--include-plugin-services'], { timeout: 120_000 });
+  assertIncludes(botmux(['plugin', 'service', 'status']), 'demo-addon/addonService: status (stopped)', 'managed service stopped after explicit botmux stop');
+  log('botmux start/stop service lifecycle, default stop/restart preservation, explicit service stop/restart, and dashboard HTTP routes work');
 
   const blocked = botmux(['plugin', 'uninstall', 'demo-base'], { expectFailure: true });
   assertIncludes(blocked, '仍被这些插件依赖', 'dependency uninstall guard');
