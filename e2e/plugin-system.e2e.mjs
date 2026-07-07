@@ -314,12 +314,18 @@ async function main() {
   assertIncludes(serviceStatus, 'demo-addon/addonService: status', 'managed service status');
   botmux(['plugin', 'service', 'start', 'demo-addon'], { timeout: 60_000 });
   await waitForHealth('http://127.0.0.1:9356/health');
+  const firstServiceHealth = await fetchOk('http://127.0.0.1:9356/health', 'json');
+  botmux(['plugin', 'service', 'start', 'demo-addon'], { timeout: 60_000 });
+  const secondServiceHealth = await fetchOk('http://127.0.0.1:9356/health', 'json');
+  if (secondServiceHealth.pid !== firstServiceHealth.pid) {
+    fail(`managed service ensure should be idempotent: ${firstServiceHealth.pid} -> ${secondServiceHealth.pid}`);
+  }
   const serviceState = join(botmuxHome, 'plugins', 'demo-addon', 'services', 'addonService.json');
   if (!existsSync(serviceState)) fail('managed service state file missing');
   assertIncludes(botmux(['plugin', 'service', 'status']), 'demo-addon/addonService: status (online)', 'managed service online status');
   botmux(['plugin', 'service', 'stop', 'demo-addon'], { timeout: 60_000 });
   assertIncludes(botmux(['plugin', 'service', 'status']), 'demo-addon/addonService: status (stopped)', 'managed service stopped status');
-  log('external and managed service status/start/stop work');
+  log('external and managed service status/start/stop work, and start ensure is idempotent');
 
   writeJson(join(botmuxHome, 'bots.json'), []);
   botmux(['start'], { timeout: 120_000 });
