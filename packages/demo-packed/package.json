@@ -9,11 +9,7 @@
   "botmux": {
     "schemaVersion": 1,
     "id": "demo-packed",
-    "displayName": "Demo Packed",
-    "main": "./dist/plugin.js",
-    "hooks": [
-      "cli"
-    ]
+    "displayName": "Demo Packed"
   },
   "license": "MIT"
 }

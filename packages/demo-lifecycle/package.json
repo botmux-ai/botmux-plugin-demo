@@ -13,13 +13,8 @@
     "schemaVersion": 1,
     "id": "demo-lifecycle",
     "displayName": "Demo Lifecycle Service",
-    "main": "./dist/plugin.js",
-    "capabilities": [
-      "filesystem:pluginDir",
-      "network:localhost"
-    ],
     "service": {
-      "mode": "lifecycle"
+      "mode": "manual"
     }
   },
   "license": "MIT"

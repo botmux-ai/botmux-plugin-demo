@@ -13,51 +13,14 @@
     "schemaVersion": 1,
     "id": "demo-addon",
     "displayName": "Demo Addon",
-    "main": "./dist/plugin.js",
-    "hooks": [
-      "cli",
-      "worker",
-      "dashboard"
-    ],
-    "capabilities": [
-      "filesystem:pluginDir",
-      "network:localhost"
-    ],
     "dependencies": {
       "plugins": {
         "demo-base": ">=0.1.0"
       }
     },
-    "skills": [
-      {
-        "path": "./skills/addon"
-      }
-    ],
-    "dashboard": [
-      {
-        "id": "demo-addon",
-        "route": "#/plugins/demo-addon",
-        "entry": "./dashboard/index.html"
-      }
-    ],
     "service": {
-      "mode": "manual"
-    },
-    "mcp": [
-      {
-        "name": "addon-static",
-        "command": [
-          "node",
-          "./dist/mcp-server.js",
-          "--static"
-        ],
-        "env": {
-          "ADDON_SESSION": "${sessionId}",
-          "ADDON_BOT": "${botId}",
-          "ADDON_SETTING": "${plugin.settings.level}"
-        }
-      }
-    ]
+      "mode": "auto"
+    }
   },
   "license": "MIT"
 }

@@ -12,33 +12,7 @@
   "botmux": {
     "schemaVersion": 1,
     "id": "demo-base",
-    "displayName": "Demo Base",
-    "main": "./dist/plugin.js",
-    "hooks": [
-      "cli",
-      "worker"
-    ],
-    "capabilities": [
-      "filesystem:pluginDir",
-      "network:localhost"
-    ],
-    "mcp": [
-      {
-        "name": "base-static",
-        "command": [
-          "node",
-          "./dist/mcp-server.js",
-          "--session",
-          "${sessionId}"
-        ],
-        "env": {
-          "BASE_BOT": "${botId}",
-          "BASE_SETTING": "${plugin.settings.mode}",
-          "BASE_TOKEN": "${plugin.config.token}",
-          "BASE_NESTED": "${plugin.config.nested.value}"
-        }
-      }
-    ]
+    "displayName": "Demo Base"
   },
   "license": "MIT"
 }

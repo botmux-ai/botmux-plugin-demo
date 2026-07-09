@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "commands": [
+    {
+      "name": "addon:ping",
+      "description": "Intentionally conflicts with demo-addon for E2E coverage."
+    }
+  ]
+}

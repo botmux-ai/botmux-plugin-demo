@@ -230,7 +230,7 @@ async function main() {
   ]);
 
   const invalid = botmux(['plugin', 'install', join(repoRoot, 'packages', 'demo-invalid')], { expectFailure: true });
-  assertIncludes(invalid, 'plugin_main_escapes_root', 'invalid manifest rejection');
+  assertIncludes(invalid, 'deprecated_botmux_main_field', 'invalid manifest rejection');
   log('invalid manifest rejected before installation');
 
   botmux(['plugin', 'install', join(repoRoot, 'packages', 'demo-base')]);
@@ -272,125 +272,105 @@ async function main() {
   }
   log('install source metadata and copy/link layouts are correct');
 
-  botmux(['plugin', 'enable', 'demo-addon', '--global']);
-  botmux(['plugin', 'enable', 'demo-addon', '--bot', 'cli_demo_app']);
+  botmux(['plugin', 'enable', 'demo-base']);
+  botmux(['plugin', 'enable', 'demo-addon']);
+  botmux(['plugin', 'enable', 'demo-packed']);
   let globalConfig = readJson(join(botmuxHome, 'config.json'));
-  let bots = readJson(join(botmuxHome, 'bots.json'));
-  if (!globalConfig.plugins?.includes('demo-addon')) fail('global enable did not write config.json');
-  if (!bots[0].plugins?.includes('demo-addon')) fail('bot enable did not write bots.json');
-  const effective = await import(pathToFileURL(join(botmuxRepo, 'dist', 'core', 'plugins', 'effective.js')).href);
-  const enabledEffective = effective.resolveEffectivePluginIds(bots[0], globalConfig);
-  if (JSON.stringify(enabledEffective) !== JSON.stringify(['demo-addon'])) {
-    fail(`effective plugin ids should dedupe global+bot bindings, got ${JSON.stringify(enabledEffective)}`);
+  let enabledPlugins = new Set(globalConfig.plugins ?? []);
+  if (!enabledPlugins.has('demo-base') || !enabledPlugins.has('demo-addon') || !enabledPlugins.has('demo-packed')) {
+    fail(`global enable did not write config.json: ${JSON.stringify(globalConfig)}`);
   }
-  botmux(['plugin', 'disable', 'demo-addon', '--global']);
-  botmux(['plugin', 'disable', 'demo-addon', '--bot', 'cli_demo_app']);
-  globalConfig = readJson(join(botmuxHome, 'config.json'));
-  bots = readJson(join(botmuxHome, 'bots.json'));
-  if (globalConfig.plugins?.includes('demo-addon')) fail('global disable did not remove plugin');
-  if (bots[0].plugins?.includes('demo-addon')) fail('bot disable did not remove plugin');
-  log('global and per-bot enable/disable writes are correct');
+  const baseMaterialized = readJson(join(botmuxHome, 'plugins', 'demo-base', 'materialized.json'));
+  const addonMaterialized = readJson(join(botmuxHome, 'plugins', 'demo-addon', 'materialized.json'));
+  if (!baseMaterialized.mcp?.some(entry => entry.name === 'base-static')) fail('demo-base MCP was not materialized');
+  if (!baseMaterialized.cli?.some(entry => entry.name === 'base:set-config')) fail('demo-base CLI commands were not materialized');
+  if (!addonMaterialized.skills?.some(entry => entry.name === 'botmux-demo-addon')) fail('demo-addon skill was not materialized');
+  if (!addonMaterialized.mcp?.some(entry => entry.name === 'addon-static')) fail('demo-addon MCP was not materialized');
+  if (!addonMaterialized.dashboard?.some(entry => entry.id === 'demo-addon')) fail('demo-addon dashboard was not materialized');
+  if (!addonMaterialized.service?.some(entry => entry.name === 'demo-addon')) fail('demo-addon service was not materialized');
+  let skillRegistry = readJson(join(botmuxHome, 'skills', 'registry.json'));
+  if (!skillRegistry.skills?.['botmux-demo-addon']) fail('plugin skill was not registered on enable');
+  const codexConfigPath = join(tempHome, '.codex', 'config.toml');
+  let codexConfig = readFileSync(codexConfigPath, 'utf-8');
+  assertIncludes(codexConfig, '# >>> botmux plugin demo-base', 'codex MCP managed block for demo-base');
+  assertIncludes(codexConfig, '[mcp_servers."base-static"]', 'codex MCP server for demo-base');
+  assertIncludes(codexConfig, '# >>> botmux plugin demo-addon', 'codex MCP managed block for demo-addon');
+  assertIncludes(codexConfig, '[mcp_servers."addon-static"]', 'codex MCP server for demo-addon');
 
-  assertIncludes(botmux(['plugin', 'run', 'base:set-config', 'base-token', 'nested-token', '--plugin', 'demo-base']), 'base-token', 'base config command');
-  assertIncludes(botmux(['plugin', 'run', 'base:show-config', '--plugin', 'demo-base']), 'nested-token', 'base show config command');
-  assertIncludes(botmux(['plugin', 'run', 'addon:ping', 'hello', '--plugin', 'demo-addon']), 'demo-addon', 'addon command');
-  assertIncludes(botmux(['plugin', 'run', 'packed:ping', '--plugin', 'demo-packed']), 'demo-packed ok', 'packed command');
+  botmux(['plugin', 'disable', 'demo-addon']);
+  globalConfig = readJson(join(botmuxHome, 'config.json'));
+  if (globalConfig.plugins?.includes('demo-addon')) fail('global disable did not remove plugin from config.json');
+  if (existsSync(join(botmuxHome, 'plugins', 'demo-addon', 'materialized.json'))) {
+    fail('global disable did not remove materialized.json');
+  }
+  skillRegistry = existsSync(join(botmuxHome, 'skills', 'registry.json'))
+    ? readJson(join(botmuxHome, 'skills', 'registry.json'))
+    : { skills: {} };
+  if (skillRegistry.skills?.['botmux-demo-addon']) fail('global disable did not remove plugin skill');
+  codexConfig = existsSync(codexConfigPath) ? readFileSync(codexConfigPath, 'utf-8') : '';
+  if (codexConfig.includes('# >>> botmux plugin demo-addon')) fail('global disable did not remove codex MCP block');
+  botmux(['plugin', 'enable', 'demo-addon']);
+  log('global enable/disable materializes and cleans skills, MCP, CLI, dashboard, and service metadata');
+
+  assertIncludes(botmux(['base:set-config', 'base-token', 'nested-token']), 'base-token', 'base config command');
+  assertIncludes(botmux(['base:show-config']), 'nested-token', 'base show config command');
+  assertIncludes(botmux(['addon:ping', 'hello']), 'demo-addon', 'addon command');
+  assertIncludes(botmux(['packed:ping']), 'demo-packed ok', 'packed command');
   log('plugin CLI commands and config API work');
 
-  const cliConflict = botmux(['plugin', 'run', 'addon:ping'], { expectFailure: true });
+  botmux(['plugin', 'enable', 'demo-conflict']);
+  const cliConflict = botmux(['addon:ping'], { expectFailure: true });
   assertIncludes(cliConflict, '插件 CLI 命令冲突', 'CLI conflict detection');
+  botmux(['plugin', 'disable', 'demo-conflict']);
   log('plugin CLI command conflict detection works');
-
-  writeJson(join(botmuxHome, 'plugins', 'demo-base', 'settings.json'), {
-    schemaVersion: 1,
-    defaults: { mode: 'default-mode' },
-    bots: { 'bot-a': { mode: 'bot-mode' } },
-  });
-  writeJson(join(botmuxHome, 'plugins', 'demo-addon', 'settings.json'), {
-    schemaVersion: 1,
-    defaults: { level: 'default-level' },
-    bots: { 'bot-a': { level: 'bot-level' } },
-  });
-
-  const runtime = await import(pathToFileURL(join(botmuxRepo, 'dist', 'core', 'plugins', 'runtime.js')).href);
-  const mcp = await import(pathToFileURL(join(botmuxRepo, 'dist', 'core', 'plugins', 'mcp.js')).href);
-  const servers = await runtime.resolvePluginMcpServers({
-    pluginIds: ['demo-addon'],
-    botId: 'bot-a',
-    sessionId: 'session-a',
-  });
-  const byName = new Map(servers.map(server => [server.name, server]));
-  for (const name of ['base-static', 'base-dynamic', 'addon-static', 'addon-dynamic']) {
-    if (!byName.has(name)) fail(`missing MCP server ${name}`);
-  }
-  if (byName.get('base-static').env.BASE_SETTING !== 'bot-mode') fail('settings template did not use per-bot override');
-  if (byName.get('base-static').env.BASE_TOKEN !== 'base-token') fail('config template did not read config token');
-  if (byName.get('base-static').env.BASE_NESTED !== 'nested-token') fail('config template did not read nested config');
-  if (byName.get('addon-static').env.ADDON_SETTING !== 'bot-level') fail('addon settings template did not resolve');
-  const mcpConfigPath = mcp.writePluginMcpConfig('session-a', servers);
-  const mcpConfig = readJson(mcpConfigPath);
-  if (!mcpConfig.mcpServers['addon-dynamic']) fail('MCP config file missing dynamic server');
-  const mcpConflict = await runtime.resolvePluginMcpServers({
-    pluginIds: ['demo-base', 'demo-conflict'],
-    botId: 'bot-a',
-    sessionId: 'session-conflict',
-  }).then(
-    () => '',
-    error => error?.message ?? String(error),
-  );
-  assertIncludes(mcpConflict, 'plugin_mcp_name_conflict:base-static', 'MCP conflict detection');
-  log('dependency MCP expansion, static templates, dynamic taps, config output, and conflict detection work');
 
   const registry = readJson(join(botmuxHome, 'plugins-registry.json'));
   const addon = registry.plugins['demo-addon'];
-  if (!addon.manifest.dashboard?.[0]?.entry) fail('dashboard manifest entry missing');
+  if (!addon.contributions?.dashboard?.[0]?.entry) fail('dashboard contribution entry missing');
   const addonCurrent = join(botmuxHome, 'plugins', 'demo-addon', 'current');
+  if (!existsSync(join(addonCurrent, 'dashboard', 'index.js'))) fail('dashboard React entry file missing after install');
   if (!existsSync(join(addonCurrent, 'dashboard', 'index.html'))) fail('dashboard entry file missing after install');
   if (!existsSync(join(addonCurrent, 'dashboard', 'app.js'))) fail('dashboard static asset missing after install');
   log('dashboard entry and static assets are installed');
 
-  const skillRegistry = readJson(join(botmuxHome, 'skills', 'registry.json'));
-  if (!skillRegistry.skills?.['botmux-demo-addon']) fail('plugin skill was not registered at install time');
-  log('install-time skill registration works');
-
   const serviceStatus = botmux(['plugin', 'service', 'status']);
-  assertIncludes(serviceStatus, 'demo-addon: status (stopped) mode=manual', 'manual service status');
-  assertIncludes(serviceStatus, `url=${serviceOpenUrl(manualServicePort)}`, 'manual service open url');
-  assertIncludes(serviceStatus, 'demo-lifecycle: status (stopped) mode=lifecycle', 'lifecycle service status');
-  assertIncludes(serviceStatus, `url=${serviceOpenUrl(lifecycleServicePort)}`, 'lifecycle service open url');
+  assertIncludes(serviceStatus, 'demo-addon: status (stopped) mode=auto', 'auto service status');
+  assertIncludes(serviceStatus, `url=${serviceOpenUrl(manualServicePort)}`, 'auto service open url');
+  assertIncludes(serviceStatus, 'demo-lifecycle: status (stopped) mode=manual', 'manual service status');
+  assertIncludes(serviceStatus, `url=${serviceOpenUrl(lifecycleServicePort)}`, 'manual service open url');
   botmux(['plugin', 'service', 'start', 'demo-addon'], { timeout: 60_000 });
   await waitForHealth(localServiceHealthUrl(manualServicePort));
   const firstServiceHealth = await fetchOk(localServiceHealthUrl(manualServicePort), 'json');
   botmux(['plugin', 'service', 'start', 'demo-addon'], { timeout: 60_000 });
   const secondServiceHealth = await fetchOk(localServiceHealthUrl(manualServicePort), 'json');
   if (secondServiceHealth.pid !== firstServiceHealth.pid) {
-    fail(`manual service ensure should be idempotent: ${firstServiceHealth.pid} -> ${secondServiceHealth.pid}`);
+    fail(`auto service ensure should be idempotent: ${firstServiceHealth.pid} -> ${secondServiceHealth.pid}`);
   }
-  if (!existsSync(join(botmuxHome, 'plugins', 'demo-addon', 'service.json'))) fail('manual service state file missing');
+  if (!existsSync(join(botmuxHome, 'plugins', 'demo-addon', 'service.json'))) fail('auto service state file missing');
   const onlineServiceStatus = botmux(['plugin', 'service', 'status']);
-  assertIncludes(onlineServiceStatus, 'demo-addon: status (online)', 'manual service online status');
-  assertIncludes(onlineServiceStatus, `url=${serviceOpenUrl(manualServicePort)}`, 'manual service online open url');
+  assertIncludes(onlineServiceStatus, 'demo-addon: status (online)', 'auto service online status');
+  assertIncludes(onlineServiceStatus, `url=${serviceOpenUrl(manualServicePort)}`, 'auto service online open url');
   botmux(['plugin', 'service', 'stop', 'demo-addon'], { timeout: 60_000 });
   const stoppedServiceStatus = botmux(['plugin', 'service', 'status']);
-  assertIncludes(stoppedServiceStatus, 'demo-addon: status (stopped)', 'manual service stopped status');
+  assertIncludes(stoppedServiceStatus, 'demo-addon: status (stopped)', 'auto service stopped status');
   botmux(['plugin', 'service', 'start', 'demo-lifecycle'], { timeout: 60_000 });
   await waitForHealth(localServiceHealthUrl(lifecycleServicePort));
   const firstLifecycleHealth = await fetchOk(localServiceHealthUrl(lifecycleServicePort), 'json');
   botmux(['plugin', 'service', 'start', 'demo-lifecycle'], { timeout: 60_000 });
   const secondLifecycleHealth = await fetchOk(localServiceHealthUrl(lifecycleServicePort), 'json');
   if (secondLifecycleHealth.pid !== firstLifecycleHealth.pid) {
-    fail(`lifecycle service ensure should be idempotent: ${firstLifecycleHealth.pid} -> ${secondLifecycleHealth.pid}`);
+    fail(`manual service ensure should be idempotent: ${firstLifecycleHealth.pid} -> ${secondLifecycleHealth.pid}`);
   }
-  if (!existsSync(join(botmuxHome, 'plugins', 'demo-lifecycle', 'service.json'))) fail('lifecycle service state file missing');
+  if (!existsSync(join(botmuxHome, 'plugins', 'demo-lifecycle', 'service.json'))) fail('manual service state file missing');
   botmux(['plugin', 'service', 'stop', 'demo-lifecycle'], { timeout: 60_000 });
-  log('manual and lifecycle service status/start/stop work, and start ensure is idempotent');
+  log('auto and manual service status/start/stop work, and start ensure is idempotent');
 
   writeJson(join(botmuxHome, 'bots.json'), []);
   botmux(['start'], { timeout: 120_000 });
-  await waitForHealth(localServiceHealthUrl(lifecycleServicePort));
+  await waitForHealth(localServiceHealthUrl(manualServicePort));
   const afterBotmuxStartStatus = botmux(['plugin', 'service', 'status']);
-  assertIncludes(afterBotmuxStartStatus, 'demo-addon: status (stopped)', 'default botmux start preserves stopped manual service');
-  assertIncludes(afterBotmuxStartStatus, 'demo-lifecycle: status (online)', 'default botmux start starts lifecycle service');
+  assertIncludes(afterBotmuxStartStatus, 'demo-addon: status (online)', 'default botmux start starts auto service');
+  assertIncludes(afterBotmuxStartStatus, 'demo-lifecycle: status (stopped)', 'default botmux start preserves stopped manual service');
   await waitForFile(join(botmuxHome, '.dashboard-secret'), 'dashboard secret');
   await waitForFile(join(botmuxHome, '.dashboard-port'), 'dashboard port file');
   const dashboardUrl = botmux(['dashboard'], { timeout: 60_000 }).split(/\s+/).find(part => part.startsWith('http'));
@@ -413,22 +393,19 @@ async function main() {
   const managedLifecycle = () => pluginManagement.plugins?.find(plugin => plugin.id === 'demo-lifecycle');
   if (!managedAddon()) fail(`plugin management API did not list demo-addon: ${JSON.stringify(pluginManagement)}`);
   if (!managedLifecycle()) fail(`plugin management API did not list demo-lifecycle: ${JSON.stringify(pluginManagement)}`);
-  if (!pluginManagement.bots?.some(bot => bot.larkAppId === 'cli_demo_app')) {
-    fail(`plugin management API did not list bots.json bot: ${JSON.stringify(pluginManagement)}`);
+  const autoReport = managedAddon()?.serviceReport;
+  const manualReport = managedLifecycle()?.serviceReport;
+  if (!autoReport || autoReport.status !== 'online') {
+    fail(`plugin management API did not report online auto service after botmux start: ${JSON.stringify(pluginManagement)}`);
   }
-  const manualReport = managedAddon()?.serviceReport;
-  const lifecycleReport = managedLifecycle()?.serviceReport;
   if (!manualReport || manualReport.status !== 'stopped') {
-    fail(`plugin management API did not report stopped manual service before dashboard start: ${JSON.stringify(pluginManagement)}`);
+    fail(`plugin management API did not report stopped manual service after botmux start: ${JSON.stringify(pluginManagement)}`);
   }
-  if (!lifecycleReport || lifecycleReport.status !== 'online') {
-    fail(`plugin management API did not report online lifecycle service after botmux start: ${JSON.stringify(pluginManagement)}`);
+  if (autoReport.openUrl !== serviceOpenUrl(manualServicePort) || autoReport.healthUrl !== serviceHealthUrl(manualServicePort)) {
+    fail(`plugin management API did not report auto service URLs: ${JSON.stringify(pluginManagement)}`);
   }
-  if (manualReport.openUrl !== serviceOpenUrl(manualServicePort) || manualReport.healthUrl !== serviceHealthUrl(manualServicePort)) {
+  if (manualReport.openUrl !== serviceOpenUrl(lifecycleServicePort) || manualReport.healthUrl !== serviceHealthUrl(lifecycleServicePort)) {
     fail(`plugin management API did not report manual service URLs: ${JSON.stringify(pluginManagement)}`);
-  }
-  if (lifecycleReport.openUrl !== serviceOpenUrl(lifecycleServicePort) || lifecycleReport.healthUrl !== serviceHealthUrl(lifecycleServicePort)) {
-    fail(`plugin management API did not report lifecycle service URLs: ${JSON.stringify(pluginManagement)}`);
   }
   pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/global', {
     method: 'PUT',
@@ -436,24 +413,18 @@ async function main() {
     body: JSON.stringify({ enabled: true }),
   });
   if (!managedAddon()?.enabledGlobal) fail('dashboard global toggle did not enable demo-addon');
-  pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/bots/cli_demo_app', {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ enabled: true }),
-  });
-  if (!managedAddon()?.enabledBots?.includes('cli_demo_app')) fail('dashboard bot toggle did not enable demo-addon');
-  pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/bots/cli_demo_app', {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ enabled: false }),
-  });
-  if (managedAddon()?.enabledBots?.includes('cli_demo_app')) fail('dashboard bot toggle did not disable demo-addon');
   pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/global', {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ enabled: false }),
   });
   if (managedAddon()?.enabledGlobal) fail('dashboard global toggle did not disable demo-addon');
+  pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/global', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ enabled: true }),
+  });
+  if (!managedAddon()?.enabledGlobal) fail('dashboard global toggle did not re-enable demo-addon');
   pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/services/stop', { method: 'POST' });
   if (managedAddon()?.serviceReport?.status !== 'stopped') {
     fail(`dashboard service stop did not stop addon service: ${JSON.stringify(pluginManagement)}`);
@@ -465,56 +436,59 @@ async function main() {
   }
   pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-lifecycle/services/stop', { method: 'POST' });
   if (managedLifecycle()?.serviceReport?.status !== 'stopped') {
-    fail(`dashboard service stop did not stop lifecycle service: ${JSON.stringify(pluginManagement)}`);
+    fail(`dashboard service stop did not stop manual service: ${JSON.stringify(pluginManagement)}`);
   }
   pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-lifecycle/services/start', { method: 'POST' });
   await waitForHealth(localServiceHealthUrl(lifecycleServicePort));
   if (managedLifecycle()?.serviceReport?.status !== 'online') {
-    fail(`dashboard service start did not start lifecycle service: ${JSON.stringify(pluginManagement)}`);
+    fail(`dashboard service start did not start manual service: ${JSON.stringify(pluginManagement)}`);
   }
   writeJson(join(botmuxHome, 'bots.json'), []);
-  log('dashboard plugin management API lists plugins, toggles bindings, and controls manual/lifecycle services');
+  log('dashboard plugin management API lists plugins, toggles global binding, and controls services');
   const dashboardAsset = dashboardRequest(dashboardUrl, '/plugins/demo-addon/dashboard/index.html');
   const dashboardHtml = await fetchOk(dashboardAsset.href, 'text', dashboardAsset.init);
   assertIncludes(dashboardHtml, 'Demo Addon', 'dashboard static HTML');
-  const manualBeforeDefaultRestart = await fetchOk(localServiceHealthUrl(manualServicePort), 'json');
-  const lifecycleBeforeDefaultRestart = await fetchOk(localServiceHealthUrl(lifecycleServicePort), 'json');
+  const dashboardReactAsset = dashboardRequest(dashboardUrl, '/plugins/demo-addon/dashboard/index.js');
+  const dashboardJs = await fetchOk(dashboardReactAsset.href, 'text', dashboardReactAsset.init);
+  assertIncludes(dashboardJs, 'Demo dashboard loaded', 'dashboard React module');
+  const autoBeforeDefaultRestart = await fetchOk(localServiceHealthUrl(manualServicePort), 'json');
+  const manualBeforeDefaultRestart = await fetchOk(localServiceHealthUrl(lifecycleServicePort), 'json');
   botmux(['restart'], { timeout: 120_000 });
   await waitForHealth(localServiceHealthUrl(manualServicePort));
   await waitForHealth(localServiceHealthUrl(lifecycleServicePort));
-  const manualAfterDefaultRestart = await fetchOk(localServiceHealthUrl(manualServicePort), 'json');
-  const lifecycleAfterDefaultRestart = await fetchOk(localServiceHealthUrl(lifecycleServicePort), 'json');
+  const autoAfterDefaultRestart = await fetchOk(localServiceHealthUrl(manualServicePort), 'json');
+  const manualAfterDefaultRestart = await fetchOk(localServiceHealthUrl(lifecycleServicePort), 'json');
+  if (autoAfterDefaultRestart.pid !== autoBeforeDefaultRestart.pid) {
+    fail(`default botmux restart should not restart auto plugin service without --with-plugin: ${autoBeforeDefaultRestart.pid} -> ${autoAfterDefaultRestart.pid}`);
+  }
   if (manualAfterDefaultRestart.pid !== manualBeforeDefaultRestart.pid) {
     fail(`default botmux restart should not restart manual plugin service: ${manualBeforeDefaultRestart.pid} -> ${manualAfterDefaultRestart.pid}`);
-  }
-  if (lifecycleAfterDefaultRestart.pid !== lifecycleBeforeDefaultRestart.pid) {
-    fail(`default botmux restart should not restart lifecycle plugin service without --with-plugin: ${lifecycleBeforeDefaultRestart.pid} -> ${lifecycleAfterDefaultRestart.pid}`);
   }
   botmux(['restart', '--with-plugin'], { timeout: 120_000 });
   await waitForHealth(localServiceHealthUrl(manualServicePort));
   await waitForHealth(localServiceHealthUrl(lifecycleServicePort));
-  const manualAfterServiceRestart = await fetchOk(localServiceHealthUrl(manualServicePort), 'json');
-  const lifecycleAfterServiceRestart = await fetchOk(localServiceHealthUrl(lifecycleServicePort), 'json');
+  const autoAfterServiceRestart = await fetchOk(localServiceHealthUrl(manualServicePort), 'json');
+  const manualAfterServiceRestart = await fetchOk(localServiceHealthUrl(lifecycleServicePort), 'json');
+  if (autoAfterServiceRestart.pid === autoAfterDefaultRestart.pid) {
+    fail(`botmux restart --with-plugin should restart auto plugin service: pid stayed ${autoAfterServiceRestart.pid}`);
+  }
   if (manualAfterServiceRestart.pid !== manualAfterDefaultRestart.pid) {
     fail(`botmux restart --with-plugin should not restart manual plugin service: ${manualAfterDefaultRestart.pid} -> ${manualAfterServiceRestart.pid}`);
   }
-  if (lifecycleAfterServiceRestart.pid === lifecycleAfterDefaultRestart.pid) {
-    fail(`botmux restart --with-plugin should restart lifecycle plugin service: pid stayed ${lifecycleAfterServiceRestart.pid}`);
-  }
   botmux(['stop'], { timeout: 120_000 });
   const afterDefaultStopStatus = botmux(['plugin', 'service', 'status']);
-  assertIncludes(afterDefaultStopStatus, 'demo-addon: status (online)', 'manual service preserved after default botmux stop');
-  assertIncludes(afterDefaultStopStatus, 'demo-lifecycle: status (online)', 'lifecycle service preserved after default botmux stop');
+  assertIncludes(afterDefaultStopStatus, 'demo-addon: status (online)', 'auto service preserved after default botmux stop');
+  assertIncludes(afterDefaultStopStatus, 'demo-lifecycle: status (online)', 'manual service preserved after default botmux stop');
   botmux(['stop', '--with-plugin'], { timeout: 120_000 });
   const afterWithPluginStopStatus = botmux(['plugin', 'service', 'status']);
-  assertIncludes(afterWithPluginStopStatus, 'demo-addon: status (online)', 'manual service preserved after botmux stop --with-plugin');
-  assertIncludes(afterWithPluginStopStatus, 'demo-lifecycle: status (stopped)', 'lifecycle service stopped after botmux stop --with-plugin');
+  assertIncludes(afterWithPluginStopStatus, 'demo-addon: status (stopped)', 'auto service stopped after botmux stop --with-plugin');
+  assertIncludes(afterWithPluginStopStatus, 'demo-lifecycle: status (online)', 'manual service preserved after botmux stop --with-plugin');
   botmux(['start'], { timeout: 120_000 });
-  await waitForHealth(localServiceHealthUrl(lifecycleServicePort));
+  await waitForHealth(localServiceHealthUrl(manualServicePort));
   const afterFinalStartStatus = botmux(['plugin', 'service', 'status']);
-  assertIncludes(afterFinalStartStatus, 'demo-addon: status (online)', 'manual service still online after botmux start');
-  assertIncludes(afterFinalStartStatus, 'demo-lifecycle: status (online)', 'lifecycle service started after botmux start');
-  log('manual services stay manual, lifecycle services follow botmux start and --with-plugin stop/restart, and dashboard HTTP routes work');
+  assertIncludes(afterFinalStartStatus, 'demo-addon: status (online)', 'auto service started after botmux start');
+  assertIncludes(afterFinalStartStatus, 'demo-lifecycle: status (online)', 'manual service still online after botmux start');
+  log('auto services follow botmux start and --with-plugin stop/restart, manual services stay manual, and dashboard HTTP routes work');
 
   const blocked = botmux(['plugin', 'uninstall', 'demo-base'], { expectFailure: true });
   assertIncludes(blocked, '仍被这些插件依赖', 'dependency uninstall guard');

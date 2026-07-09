@@ -3,8 +3,8 @@
 This repository is the conformance fixture and plugin-owned E2E suite for the
 current botmux plugin system. It is intentionally multi-package so the E2E test
 can exercise copy install, link install, npm/tarball install, dependencies,
-static declarations, runtime `apply(api, ctx)`, service lifecycle, and uninstall
-cleanup.
+fixed directory contributions, runtime surface entries, service lifecycle, and
+uninstall cleanup.
 
 ## Packages
 
@@ -12,19 +12,19 @@ cleanup.
   - local copy install fixture
   - plugin dependency target
   - CLI surface and config API
-  - static MCP templates using session, bot, settings, and config variables
+  - `mcp/base-static.json` templates using session, bot, settings, and config variables
   - dynamic worker MCP tap
 - `packages/demo-addon`
   - local link install fixture
   - depends on `demo-base`
-  - CLI, worker, and dashboard surfaces routed by a generated map
-  - install-time skill registration
-  - dashboard iframe entry with static assets
+  - fixed `cli/index.js`, `worker/index.js`, `dashboard/index.html`, `service/index.js` entries
+  - install-time skill registration from `skills/`
+  - dashboard iframe entry with static assets from `dashboard/`
   - manual host service via `service.mode` + `applyService`
-  - static and dynamic MCP declarations
+  - static MCP from `mcp/` and dynamic MCP from the worker surface
 - `packages/demo-lifecycle`
   - local link install fixture for lifecycle host services
-  - service-only package using `applyService`
+  - service-only package using `service/index.js`
 - `packages/demo-packed`
   - npm/tarball install fixture
 - `packages/demo-conflict`

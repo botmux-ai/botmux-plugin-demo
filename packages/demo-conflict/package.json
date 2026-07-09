@@ -9,20 +9,7 @@
   "botmux": {
     "schemaVersion": 1,
     "id": "demo-conflict",
-    "displayName": "Demo Conflict",
-    "main": "./dist/plugin.js",
-    "hooks": [
-      "cli"
-    ],
-    "mcp": [
-      {
-        "name": "base-static",
-        "command": [
-          "node",
-          "./dist/conflict-mcp.js"
-        ]
-      }
-    ]
+    "displayName": "Demo Conflict"
   },
   "license": "MIT"
 }
