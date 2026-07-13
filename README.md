@@ -32,6 +32,21 @@ uninstall cleanup.
 - `packages/demo-invalid`
   - invalid manifest fixture used to verify installer rejection
 
+## Install The Published Demos
+
+`demo-addon` declares `demo-base` as a plugin dependency, so install and enable
+the base plugin first:
+
+```bash
+botmux plugin install demo-base
+botmux plugin install demo-addon
+botmux plugin enable demo-base
+botmux plugin enable demo-addon
+```
+
+The short ids resolve to `@botmux-ai/plugin-demo-base` and
+`@botmux-ai/plugin-demo-addon` on npm.
+
 ## E2E
 
 The plugin E2E lives under `e2e/`, next to the fixture plugins it validates.
