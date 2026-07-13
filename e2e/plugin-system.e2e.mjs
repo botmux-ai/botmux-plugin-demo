@@ -689,13 +689,16 @@ async function main() {
   log('plugin skills stay registry-isolated and follow current CLI-generation bindings');
   log('restarting the same CLI session refreshes Skills and MCPs from current plugin bindings');
 
-  botmux(['plugin', 'disable', 'demo-addon', '--bot', 'demo-bot']);
+  const botToggleWhileGlobal = botmux(['plugin', 'disable', 'demo-addon', '--bot', 'demo-bot'], { expectFailure: true });
+  assertIncludes(botToggleWhileGlobal, '已全局启用', 'Bot-scoped toggle guard while globally enabled');
+  botmux(['plugin', 'disable', 'demo-addon']);
+  botmux(['plugin', 'enable', 'demo-addon', '--bot', 'demo-bot']);
   let botConfig = readJson(join(botmuxHome, 'bots.json'))[0];
-  if (!Array.isArray(botConfig.plugins) || botConfig.plugins.includes('demo-addon')) {
-    fail(`Bot override did not snapshot defaults before disabling demo-addon: ${JSON.stringify(botConfig)}`);
+  if (!Array.isArray(botConfig.plugins) || !botConfig.plugins.includes('demo-addon')) {
+    fail(`Bot-scoped enable did not add demo-addon: ${JSON.stringify(botConfig)}`);
   }
-  if (!readJson(join(botmuxHome, 'config.json')).plugins?.includes('demo-addon')) {
-    fail('Bot-scoped disable unexpectedly changed machine defaults');
+  if (readJson(join(botmuxHome, 'config.json')).plugins?.includes('demo-addon')) {
+    fail('Bot-scoped enable unexpectedly changed machine defaults');
   }
   const botScopedSessionId = 'e2e-plugin-gateway-bot-scope';
   ensureSessionPluginManifest({
@@ -705,13 +708,25 @@ async function main() {
     dataDir: env.SESSION_DATA_DIR,
   });
   const botScopedNames = (queryGateway(botScopedSessionId).find(response => response?.id === 2)?.result?.tools ?? []).map(tool => tool.name);
-  if (botScopedNames.some(name => name.startsWith('demo-addon'))) {
-    fail(`Bot-scoped disabled plugin leaked into Gateway: ${JSON.stringify(botScopedNames)}`);
+  if (!botScopedNames.some(name => name.startsWith('demo-addon'))) {
+    fail(`Bot-scoped enabled plugin was missing from Gateway: ${JSON.stringify(botScopedNames)}`);
   }
-  botmux(['plugin', 'enable', 'demo-addon', '--bot', 'demo-bot']);
+  botmux(['plugin', 'disable', 'demo-addon', '--bot', 'demo-bot']);
   botConfig = readJson(join(botmuxHome, 'bots.json'))[0];
-  if (!botConfig.plugins?.includes('demo-addon')) fail('Bot-scoped enable did not update the exact override');
-  log('Bot-scoped enable/disable uses exact overrides without changing machine defaults');
+  if (botConfig.plugins?.includes('demo-addon')) fail('Bot-scoped disable did not remove the exact binding');
+  const botDisabledSessionId = 'e2e-plugin-gateway-bot-disabled';
+  ensureSessionPluginManifest({
+    sessionId: botDisabledSessionId,
+    bot: botConfig,
+    global: readJson(join(botmuxHome, 'config.json')),
+    dataDir: env.SESSION_DATA_DIR,
+  });
+  const botDisabledNames = (queryGateway(botDisabledSessionId).find(response => response?.id === 2)?.result?.tools ?? []).map(tool => tool.name);
+  if (botDisabledNames.some(name => name.startsWith('demo-addon'))) {
+    fail(`Bot-scoped disabled plugin leaked into Gateway: ${JSON.stringify(botDisabledNames)}`);
+  }
+  botmux(['plugin', 'enable', 'demo-addon']);
+  log('Bot-scoped enable/disable is available only while the plugin is not globally enabled');
 
   assertIncludes(botmux(['base:set-config', 'base-token', 'nested-token']), 'base-token', 'base config command');
   assertIncludes(botmux(['base:show-config']), 'nested-token', 'base show config command');
@@ -847,24 +862,17 @@ async function main() {
   if (manualReport.openUrl !== serviceOpenUrl(lifecycleServicePort) || manualReport.healthUrl !== serviceHealthUrl(lifecycleServicePort)) {
     fail(`plugin management API did not report manual service URLs: ${JSON.stringify(pluginManagement)}`);
   }
-  pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/global', {
+  if (!managedAddon()?.enabledGlobal) fail('dashboard did not report globally enabled demo-addon');
+  const dashboardBotToggleWhileGlobal = dashboardRequest(dashboardUrl, '/api/plugins/demo-addon/bots/cli_demo_app');
+  const dashboardBotToggleWhileGlobalResponse = await fetch(dashboardBotToggleWhileGlobal.href, {
     method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ enabled: true }),
-  });
-  if (!managedAddon()?.enabledGlobal) fail('dashboard global toggle did not enable demo-addon');
-  pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/global', {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
+    headers: { ...dashboardBotToggleWhileGlobal.init.headers, 'content-type': 'application/json' },
     body: JSON.stringify({ enabled: false }),
+    signal: AbortSignal.timeout(5000),
   });
-  if (managedAddon()?.enabledGlobal) fail('dashboard global toggle did not disable demo-addon');
-  pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/global', {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ enabled: true }),
-  });
-  if (!managedAddon()?.enabledGlobal) fail('dashboard global toggle did not re-enable demo-addon');
+  if (dashboardBotToggleWhileGlobalResponse.status !== 409) {
+    fail(`dashboard accepted a Bot toggle while the plugin was globally enabled: ${dashboardBotToggleWhileGlobalResponse.status}`);
+  }
   const dashboardDependencyDisable = dashboardRequest(dashboardUrl, '/api/plugins/demo-base/global');
   const dashboardDependencyDisableResponse = await fetch(dashboardDependencyDisable.href, {
     method: 'PUT',
@@ -875,24 +883,36 @@ async function main() {
   if (dashboardDependencyDisableResponse.status !== 409) {
     fail(`dashboard allowed disabling a dependency still in use: ${dashboardDependencyDisableResponse.status}`);
   }
-  if (!pluginManagement.bots?.some(bot => bot.id === 'cli_demo_app' && bot.source === 'machine-default')) {
-    fail(`dashboard did not expose inherited Bot plugin scope: ${JSON.stringify(pluginManagement)}`);
-  }
-  pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/bots/cli_demo_app', {
+  pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/global', {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ enabled: false }),
   });
-  if (managedAddon()?.enabledByBot?.cli_demo_app !== false || managedAddon()?.botSource?.cli_demo_app !== 'bot') {
-    fail(`dashboard Bot toggle did not create an exact disabled override: ${JSON.stringify(pluginManagement)}`);
+  if (managedAddon()?.enabledGlobal) fail('dashboard global toggle did not disable demo-addon');
+  if (!pluginManagement.bots?.some(bot => bot.id === 'cli_demo_app')) {
+    fail(`dashboard did not expose Bot plugin scope: ${JSON.stringify(pluginManagement)}`);
   }
-  if (!managedAddon()?.enabledGlobal) fail('dashboard Bot toggle changed machine defaults');
   pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/bots/cli_demo_app', {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ enabled: true }),
   });
-  if (managedAddon()?.enabledByBot?.cli_demo_app !== true) fail('dashboard Bot toggle did not re-enable demo-addon');
+  if (managedAddon()?.enabledByBot?.cli_demo_app !== true) {
+    fail(`dashboard Bot toggle did not enable demo-addon: ${JSON.stringify(pluginManagement)}`);
+  }
+  if (managedAddon()?.enabledGlobal) fail('dashboard Bot toggle changed machine defaults');
+  pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/bots/cli_demo_app', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ enabled: false }),
+  });
+  if (managedAddon()?.enabledByBot?.cli_demo_app !== false) fail('dashboard Bot toggle did not disable demo-addon');
+  pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/global', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ enabled: true }),
+  });
+  if (!managedAddon()?.enabledGlobal) fail('dashboard global toggle did not re-enable demo-addon');
   pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins/demo-addon/services/stop', { method: 'POST' });
   if (managedAddon()?.serviceReport?.status !== 'stopped') {
     fail(`dashboard service stop did not stop addon service: ${JSON.stringify(pluginManagement)}`);
