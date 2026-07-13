@@ -1,5 +1,5 @@
 {
-  "name": "@botmux/plugin-demo-base",
+  "name": "@botmux-ai/plugin-demo-base",
   "version": "0.1.0",
   "description": "Base fixture plugin for botmux plugin conformance tests.",
   "type": "module",
@@ -14,5 +14,9 @@
   "files": [
     "dist/"
   ],
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
   "license": "MIT"
 }
