@@ -4,7 +4,7 @@ export default {
   mode: 'auto',
   port,
   pm2: {
-    script: './dist/service.js',
+    script: './service/server.js',
     args: ['--port', String(port)],
     env: {
       PORT: String(port),

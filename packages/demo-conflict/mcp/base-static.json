@@ -1,7 +1,0 @@
-{
-  "name": "base-static",
-  "command": [
-    "node",
-    "./dist/conflict-mcp.js"
-  ]
-}

@@ -12,14 +12,17 @@ npm run e2e -- --botmux-repo /root/claude-workspace/botmux
 
 Covered behavior:
 
-- local copy, local link, and npm/tarball installs
-- invalid manifest rejection
-- install source metadata and copy/link filesystem layout
-- plugin list, global enable/disable, per-bot enable/disable, and effective set dedupe
+- local copy, local link, and npm/tarball installs, including a real postinstall lifecycle script
+- invalid manifest, package version, missing `dist/`, and MCP path/template rejection
+- install source metadata and dist-only copy/link filesystem layout
+- plugin list and global enable/disable
 - plugin CLI commands and plugin config API
 - CLI command conflict detection
-- dependency MCP expansion, static MCP templates, dynamic worker MCP taps, MCP conflict detection, and MCP config file output
-- dashboard entry/static asset installation, authenticated dashboard HTTP routes, and dashboard plugin management API
-- install-time skill registration and uninstall cleanup
-- manual/lifecycle service status, `applyService` start/stop/status, idempotent direct service start/stop, default stop/restart preservation, explicit `--with-plugin`, and `botmux start/stop` service lifecycle
+- one stable CLI Gateway entry, stdio and Streamable HTTP downstream MCPs, Tool aggregation/routing, collision aliases, failure isolation, and legacy config migration
+- React dashboard entry installation, authenticated dashboard HTTP routes, plugin Pin persistence, and dashboard plugin management API
+- plugin-owned Skill isolation, per-CLI-generation manifest refresh, same-session restart semantics, and user Registry non-interference
+- manual/auto service status, `service/index.js` start/stop/status, idempotent direct service start/stop, default stop/restart preservation, explicit `--with-plugin`, and `botmux start/stop` service lifecycle
 - plugin dependency uninstall guard
+
+Runtime worker/daemon hooks are reserved for the phase-two plugin host and are
+not part of this MVP E2E suite.

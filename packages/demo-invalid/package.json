@@ -12,5 +12,8 @@
     "displayName": "Demo Invalid",
     "main": "../escape.js"
   },
+  "files": [
+    "dist/"
+  ],
   "license": "MIT"
 }

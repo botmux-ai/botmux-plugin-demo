@@ -1,6 +1,4 @@
 import { createServer } from 'node:http';
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 
 if (process.argv.includes('--check')) {
   process.exit(0);
@@ -13,10 +11,6 @@ function argValue(flag) {
 
 const port = Number(argValue('--port') ?? process.env.PORT ?? 9356);
 const startedAt = new Date().toISOString();
-const statePath = join(process.cwd(), 'service-state.json');
-
-writeFileSync(statePath, JSON.stringify({ pid: process.pid, startedAt, cwd: process.cwd() }, null, 2) + '\n');
-
 const server = createServer((req, res) => {
   if (req.url === '/health') {
     res.writeHead(200, { 'content-type': 'application/json' });

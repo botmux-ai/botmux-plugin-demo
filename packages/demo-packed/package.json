@@ -6,10 +6,16 @@
   "keywords": [
     "botmux-plugin"
   ],
+  "scripts": {
+    "postinstall": "node ./dist/postinstall.mjs"
+  },
   "botmux": {
     "schemaVersion": 1,
     "id": "demo-packed",
     "displayName": "Demo Packed"
   },
+  "files": [
+    "dist/"
+  ],
   "license": "MIT"
 }

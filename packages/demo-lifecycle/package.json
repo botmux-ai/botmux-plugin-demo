@@ -6,9 +6,6 @@
   "keywords": [
     "botmux-plugin"
   ],
-  "peerDependencies": {
-    "botmux": ">=0.0.0"
-  },
   "botmux": {
     "schemaVersion": 1,
     "id": "demo-lifecycle",
@@ -17,5 +14,8 @@
       "mode": "manual"
     }
   },
+  "files": [
+    "dist/"
+  ],
   "license": "MIT"
 }

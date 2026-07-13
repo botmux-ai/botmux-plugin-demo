@@ -11,5 +11,8 @@
     "id": "demo-conflict",
     "displayName": "Demo Conflict"
   },
+  "files": [
+    "dist/"
+  ],
   "license": "MIT"
 }

@@ -3,7 +3,7 @@
 This repository is the conformance fixture and plugin-owned E2E suite for the
 current botmux plugin system. It is intentionally multi-package so the E2E test
 can exercise copy install, link install, npm/tarball install, dependencies,
-fixed directory contributions, runtime surface entries, service lifecycle, and
+dist-only fixed directory contributions, Dashboard pinning, service lifecycle, and
 uninstall cleanup.
 
 ## Packages
@@ -12,23 +12,23 @@ uninstall cleanup.
   - local copy install fixture
   - plugin dependency target
   - CLI surface and config API
-  - `mcp/base-static.json` templates using session, bot, settings, and config variables
-  - dynamic worker MCP tap
+  - single MCP declaration with a plugin-relative executable path
+  - protocol-compliant MCP initialize and tools/list responses
 - `packages/demo-addon`
   - local link install fixture
   - depends on `demo-base`
-  - fixed `cli/index.js`, `worker/index.js`, `dashboard/index.html`, `service/index.js` entries
-  - install-time skill registration from `skills/`
-  - dashboard iframe entry with static assets from `dashboard/`
-  - manual host service via `service.mode` + `applyService`
-  - static MCP from `mcp/` and dynamic MCP from the worker surface
+  - fixed `dist/cli/index.js`, `dist/dashboard/index.js`, and `dist/service/index.js` entries
+  - session-scoped Skill contribution from `dist/skills/` without writing the user Skill Registry
+  - React Dashboard entry and sidebar Pin coverage
+  - auto host service via `service.mode` + `service/index.js`
+  - single MCP from `dist/mcp/index.json` with a real stdio handshake
 - `packages/demo-lifecycle`
   - local link install fixture for lifecycle host services
-  - service-only package using `service/index.js`
+  - service-only package using `dist/service/index.js`
 - `packages/demo-packed`
-  - npm/tarball install fixture
+  - npm/tarball install fixture with a real `postinstall` marker
 - `packages/demo-conflict`
-  - CLI command and MCP name conflict fixture
+  - CLI command conflict fixture
 - `packages/demo-invalid`
   - invalid manifest fixture used to verify installer rejection
 
@@ -46,5 +46,15 @@ npm run e2e -- --botmux-repo /root/claude-workspace/botmux
 ```
 
 `npm run conformance` is kept as a compatibility alias for the same E2E entry.
-The test uses an isolated temporary `HOME`, starts plugin services through their
-`applyService` controllers, and stops them before exit.
+The test uses an isolated temporary `HOME`, installs one stable Botmux Gateway
+entry, and completes real stdio plus Streamable HTTP MCP handshakes and Tool
+calls. It verifies that restarting the same CLI session generation refreshes
+both Skills and MCPs from current plugin bindings, while plugin Skills remain
+outside the user Skill Registry. It also migrates legacy per-plugin MCP
+sections, exercises Dashboard controls and PM2 services, and cleans all plugin
+state on uninstall. Every successful install asserts that the npm package root
+is discarded and only the self-contained `dist/` runtime remains.
+
+Worker/daemon runtime hooks and the legacy `apply()` router are intentionally
+absent from this fixture. They are phase-two protocol work, not part of the
+current conformance surface.

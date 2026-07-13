@@ -1,0 +1,11 @@
+{
+  "transport": "stdio",
+  "command": [
+    "node",
+    "./mcp/server.js"
+  ],
+  "env": {
+    "DEMO_MCP_PLUGIN": "demo-base",
+    "DEMO_MCP_REVISION": "1"
+  }
+}

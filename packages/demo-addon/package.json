@@ -6,21 +6,21 @@
   "keywords": [
     "botmux-plugin"
   ],
-  "peerDependencies": {
-    "botmux": ">=0.0.0"
-  },
   "botmux": {
     "schemaVersion": 1,
     "id": "demo-addon",
     "displayName": "Demo Addon",
     "dependencies": {
-      "plugins": {
-        "demo-base": ">=0.1.0"
-      }
+      "plugins": [
+        "demo-base"
+      ]
     },
     "service": {
       "mode": "auto"
     }
   },
+  "files": [
+    "dist/"
+  ],
   "license": "MIT"
 }
