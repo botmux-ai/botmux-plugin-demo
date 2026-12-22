@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "commands": [
+    {
+      "name": "base:set-config",
+      "description": "Set demo-base config values used by static MCP templates."
+    },
+    {
+      "name": "base:show-config",
+      "description": "Print demo-base config values."
+    }
+  ]
+}

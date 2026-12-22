@@ -1,0 +1,10 @@
+{
+  "transport": "stdio",
+  "command": [
+    "./mcp/server.js",
+    "--direct"
+  ],
+  "env": {
+    "DEMO_MCP_PLUGIN": "demo-addon"
+  }
+}

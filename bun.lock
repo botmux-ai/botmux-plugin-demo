@@ -1,0 +1,57 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "botmux-plugin-demo",
+      "devDependencies": {
+        "@types/bun": "1.5.0",
+      },
+    },
+    "packages/demo-addon": {
+      "name": "@botmux-ai/plugin-demo-addon",
+      "version": "0.1.0",
+    },
+    "packages/demo-base": {
+      "name": "@botmux-ai/plugin-demo-base",
+      "version": "0.1.0",
+    },
+    "packages/demo-conflict": {
+      "name": "@botmux/plugin-demo-conflict",
+      "version": "0.1.0",
+    },
+    "packages/demo-invalid": {
+      "name": "@botmux/plugin-demo-invalid",
+      "version": "0.1.0",
+    },
+    "packages/demo-lifecycle": {
+      "name": "@botmux/plugin-demo-lifecycle",
+      "version": "0.1.0",
+    },
+    "packages/demo-packed": {
+      "name": "@botmux/plugin-demo-packed",
+      "version": "0.1.0",
+    },
+  },
+  "packages": {
+    "@botmux-ai/plugin-demo-addon": ["@botmux-ai/plugin-demo-addon@workspace:packages/demo-addon"],
+
+    "@botmux-ai/plugin-demo-base": ["@botmux-ai/plugin-demo-base@workspace:packages/demo-base"],
+
+    "@botmux/plugin-demo-conflict": ["@botmux/plugin-demo-conflict@workspace:packages/demo-conflict"],
+
+    "@botmux/plugin-demo-invalid": ["@botmux/plugin-demo-invalid@workspace:packages/demo-invalid"],
+
+    "@botmux/plugin-demo-lifecycle": ["@botmux/plugin-demo-lifecycle@workspace:packages/demo-lifecycle"],
+
+    "@botmux/plugin-demo-packed": ["@botmux/plugin-demo-packed@workspace:packages/demo-packed"],
+
+    "@types/bun": ["@types/bun@1.5.0", "", { "dependencies": { "bun-types": "1.5.0" } }, "sha512-0M9ZFP/obsQnRCvch2JAtu4i4NOCs3Joij6C/vIeAnAql2Af90NZbgrFIOY/5KCZPQ0ModYyEfF6iCD95zsawQ=="],
+
+    "@types/node": ["@types/node@26.6.12", "", { "dependencies": { "undici-types": "~8.9.0" } }, "sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg=="],
+
+    "bun-types": ["bun-types@1.5.0", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-HRxf3tNMrtEtkN0nxmBQYyMGxXufB67mFDxuDqxjvBsPsl7w1sdegPZbB7m8I57YhK+wMCNQt3yaKI4NFATr6w=="],
+
+    "undici-types": ["undici-types@8.9.0", "", {}, "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=="],
+  }
+}

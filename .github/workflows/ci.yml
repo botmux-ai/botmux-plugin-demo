@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Bun build and runtime compatibility
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: bun install --frozen-lockfile
+      - run: bun check
+      - run: bun run build
+      - run: bun test
+      - name: Verify tracked dist artifacts are current
+        run: git diff --exit-code
+
+  conformance:
+    name: Full conformance (${{ matrix.host }} host)
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [bun, node22]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout demo fixtures
+        uses: actions/checkout@v4
+        with:
+          path: demo
+      - name: Checkout Botmux Core
+        uses: actions/checkout@v4
+        with:
+          repository: deepcoldy/botmux
+          ref: master
+          path: botmux
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install demo dependencies
+        working-directory: demo
+        run: bun install --frozen-lockfile
+      - name: Install Core dependencies
+        working-directory: botmux
+        run: bun install --frozen-lockfile
+      - name: Build demo dist artifacts
+        working-directory: demo
+        run: bun run build
+      - name: Build Core host
+        working-directory: botmux
+        run: bun run build
+      - name: Run complete plugin E2E on Bun
+        if: matrix.host == 'bun'
+        working-directory: demo
+        run: bun run conformance -- --botmux-repo ../botmux
+      - name: Run complete plugin E2E on Node 22
+        if: matrix.host == 'node22'
+        working-directory: demo
+        run: bun run conformance:node -- --botmux-repo ../botmux

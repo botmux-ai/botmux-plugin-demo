@@ -4,12 +4,19 @@
   "private": true,
   "description": "Conformance fixture repository for the botmux plugin system.",
   "type": "module",
+  "packageManager": "bun@1.5.0",
   "workspaces": [
     "packages/*"
   ],
   "scripts": {
-    "e2e": "node ./e2e/plugin-system.e2e.mjs",
-    "conformance": "node ./e2e/plugin-system.e2e.mjs"
+    "build": "bun ./scripts/build.ts",
+    "test": "bun test",
+    "e2e": "bun ./e2e/plugin-system.e2e.ts",
+    "conformance": "bun ./e2e/plugin-system.e2e.ts",
+    "conformance:node": "node --experimental-strip-types ./e2e/plugin-system.e2e.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "1.5.0"
   },
   "license": "MIT"
 }

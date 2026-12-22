@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Conflict fixture plugin for botmux plugin E2E tests.",
   "type": "module",
+  "scripts": {
+    "build": "bun ../../scripts/build.ts --package demo-conflict"
+  },
   "keywords": [
     "botmux-plugin"
   ],
