@@ -47,28 +47,60 @@ botmux plugin enable demo-addon
 The short ids resolve to `@botmux-ai/plugin-demo-base` and
 `@botmux-ai/plugin-demo-addon` on npm.
 
+## Development
+
+The repository uses Bun 1.5.0 and TypeScript. Each plugin has readable sources in
+`src/`; JSON contribution declarations and Skills live in `assets/`. The shared
+`scripts/build.ts` discovers package entries, bundles them with `Bun.build`, and
+recreates the published `dist/` layout. `demo-invalid` deliberately has no runtime
+entry and retains a legacy `botmux.main` field. Its deliberately invalid
+`service.mode` drives the installer rejection assertion; unconsumed fields such as
+`main` remain compatible with current Core.
+
+```bash
+bun install --frozen-lockfile
+bun check
+bun run build
+bun test
+```
+
+The `dist/` directories are tracked release artifacts, not ignored scratch output.
+Re-run `bun run build` after changing sources. CI runs this build plus native
+runtime tests, checks that tracked artifacts do not drift, and runs the complete
+conformance suite against a fresh Core `master` build. Root installs use the public npm
+registry and skip lifecycle scripts (`bunfig.toml`) so the packed fixture cannot
+gain a stale source-tree marker; the E2E explicitly tests its real postinstall.
+Generated modules target native
+Node ESM because the current Core host invokes CLI/service modules, MCP servers,
+built-in supervisor services, and the packed postinstall through Node or an
+executable Node shebang. Building with Bun does not make Bun a runtime dependency of an installed
+plugin.
+
 ## E2E
 
 The plugin E2E lives under `e2e/`, next to the fixture plugins it validates.
-Build botmux first, then run:
+Build botmux first, then run the TypeScript suite with Bun:
 
 ```bash
-cd /root/claude-workspace/botmux
-pnpm build
+cd /path/to/botmux
+bun run build
 
-cd /root/claude-workspace/botmux-plugin-demo
-npm run e2e -- --botmux-repo /root/claude-workspace/botmux
+cd /path/to/botmux-plugin-demo
+bun run e2e -- --botmux-repo /path/to/botmux
 ```
 
-`npm run conformance` is kept as a compatibility alias for the same E2E entry.
+`BOTMUX_REPO=/path/to/botmux` can be used instead of `--botmux-repo`.
+`bun run conformance` is kept as a compatibility alias for the same E2E entry.
 The test uses an isolated temporary `HOME`, installs one stable Botmux Gateway
 entry, and completes real stdio plus Streamable HTTP MCP handshakes and Tool
 calls. It verifies that restarting the same CLI session generation refreshes
 both Skills and MCPs from current plugin bindings, while plugin Skills remain
 outside the user Skill Registry. It also migrates legacy per-plugin MCP
-sections, exercises Dashboard controls and PM2 services, and cleans all plugin
-state on uninstall. Every successful install asserts that the npm package root
-is discarded and only the self-contained `dist/` runtime remains.
+sections, exercises Dashboard controls and built-in supervisor services, and
+cleans all plugin state on uninstall. Every successful install asserts that the npm package root
+is discarded and only the self-contained `dist/` runtime remains. The tarball
+case intentionally retains `npm pack` and a Node postinstall because those are
+part of the install compatibility contract.
 
 Worker/daemon runtime hooks and the legacy `apply()` router are intentionally
 absent from this fixture. They are phase-two protocol work, not part of the

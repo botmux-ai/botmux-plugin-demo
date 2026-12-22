@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Invalid fixture plugin for botmux manifest rejection tests.",
   "type": "module",
+  "scripts": {
+    "build": "bun ../../scripts/build.ts --package demo-invalid"
+  },
   "keywords": [
     "botmux-plugin"
   ],
@@ -10,7 +13,10 @@
     "schemaVersion": 1,
     "id": "demo-invalid",
     "displayName": "Demo Invalid",
-    "main": "../escape.js"
+    "main": "../escape.js",
+    "service": {
+      "mode": "invalid"
+    }
   },
   "files": [
     "dist/"

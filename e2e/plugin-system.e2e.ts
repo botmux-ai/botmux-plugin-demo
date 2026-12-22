@@ -10,13 +10,67 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:net';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-function argValue(name, fallback) {
+interface RunOptions {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  timeout?: number;
+  expectFailure?: boolean;
+}
+
+interface McpResponse {
+  id?: string | number | null;
+  result?: {
+    serverInfo?: { name?: string; version?: string };
+    tools?: Array<{ name: string; description?: string; inputSchema?: unknown }>;
+    content?: Array<{ type?: string; text?: string }>;
+  };
+  error?: unknown;
+}
+
+interface PluginSkill {
+  name: string;
+  source: { type: string; pluginId?: string };
+}
+
+interface ServiceReport {
+  status: string;
+  openUrl?: string;
+  healthUrl?: string;
+}
+
+interface DashboardPlugin {
+  id: string;
+  dependencies?: string[];
+  pinnedToSidebar?: boolean;
+  serviceReport?: ServiceReport;
+  enabledGlobal?: boolean;
+  enabledByBot?: Record<string, boolean>;
+}
+
+interface PluginManagement {
+  plugins?: DashboardPlugin[];
+  bots?: Array<{ id: string }>;
+}
+
+interface DashboardPayload {
+  plugins?: Array<{ pluginId: string; id: string; pinned?: boolean }>;
+}
+
+interface MaterializedContributions {
+  mcp?: Array<{ name: string }>;
+  cli?: Array<{ name: string }>;
+  skills?: Array<{ name: string }>;
+  dashboard?: Array<{ id: string }>;
+  service?: Array<{ name: string }>;
+}
+
+function argValue(name: string, fallback: string): string {
   const idx = process.argv.indexOf(name);
   return idx >= 0 ? process.argv[idx + 1] : fallback;
 }
@@ -24,10 +78,64 @@ function argValue(name, fallback) {
 const botmuxRepo = resolve(argValue('--botmux-repo', process.env.BOTMUX_REPO ?? join(repoRoot, '..', 'botmux')));
 const botmuxCli = join(botmuxRepo, 'dist', 'cli.js');
 if (!existsSync(botmuxCli)) {
-  throw new Error(`botmux dist CLI not found: ${botmuxCli}. Run "pnpm build" in the botmux repo first.`);
+  throw new Error(`botmux dist CLI not found: ${botmuxCli}. Run "bun run build" in the botmux repo first.`);
+}
+// Builtins-only Core helpers: combine CLI-child redaction with the same exact
+// path/session scrub used by Core's test fences before registry/config loads.
+const { redactChildEnv, scrubSessionTurnMarkerEnv } = await import(pathToFileURL(join(botmuxRepo, 'dist', 'utils', 'child-env.js')).href);
+
+function isolatedProcessEnv(home: string): NodeJS.ProcessEnv {
+  const clean = redactChildEnv(process.env);
+  scrubSessionTurnMarkerEnv(clean);
+  for (const name of [
+    'BOTS_CONFIG', 'PM2_HOME', 'PLUGIN_PM2_HOME', 'BOTMUX_USAGE_DIR',
+    'BOTMUX_DASHBOARD_CONTROL_AUDIT_PATH', 'BOTMUX_CORE_STATE_DIR',
+    'BOTMUX_GLOBAL_CONFIG_FILE', 'BOTMUX_WRAPPER_BIN', 'BOTMUX_BIN',
+    'BOTMUX_DATA_DIR', 'MIRAMCP_CONFIG_PATH', 'MIRA_CONFIG_PATH',
+    'MIRAMCP_PID_FILE', 'BOTMUX_MCP_GATEWAY_SOCKET',
+    'BOTMUX_MCP_GATEWAY_REQUIRED', 'BOTMUX_MCP_GATEWAY_INSTALL_ENTRY',
+    'SESSION_DATA_DIR', 'DBUS_SESSION_BUS_ADDRESS',
+  ]) delete clean[name];
+  for (const [name, relative] of [
+    ['CODEX_HOME', '.codex'], ['CLAUDE_CONFIG_DIR', '.claude'],
+    ['GROK_HOME', '.grok'], ['TRAE_HOME', '.trae'], ['HERMES_HOME', '.hermes'],
+    ['RELAY_CONFIG_DIR', '.relay'], ['XDG_CONFIG_HOME', '.config'],
+    ['XDG_CACHE_HOME', '.cache'],
+  ] as const) {
+    if (clean[name]) clean[name] = join(home, relative);
+  }
+  clean.BOTMUX_FENCED_RUN = '1';
+  clean.BOTMUX_NO_CLAIM = '1';
+  return clean;
 }
 
-async function findFreePort() {
+// Bun snapshots os.homedir() at process startup, unlike Node's dynamic HOME
+// lookup. Re-exec with the isolated HOME already in the environment before any
+// Core dist module is imported; otherwise in-process registry reads bypass the
+// temporary HOME used by the spawned CLI installs.
+if (!process.env.BOTMUX_DEMO_E2E_HOME) {
+  const isolatedHome = mkdtempSync(join(tmpdir(), 'botmux-plugin-demo-'));
+  let ipcBasePort = await findFreePort();
+  while (ipcBasePort + 256 > 65_535) ipcBasePort = await findFreePort();
+  const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...process.argv.slice(2)], {
+    cwd: process.cwd(),
+    env: {
+      ...isolatedProcessEnv(isolatedHome),
+      HOME: isolatedHome,
+      BOTMUX_DEMO_E2E_HOME: isolatedHome,
+      BOTMUX_DAEMON_IPC_BASE_PORT: String(ipcBasePort),
+    },
+    stdio: 'inherit',
+  });
+  if (child.error || child.status === null) {
+    if (process.env.BOTMUX_DEMO_KEEP_HOME !== '1') rmSync(isolatedHome, { recursive: true, force: true });
+    throw child.error ?? new Error('plugin E2E child terminated by signal');
+  }
+  process.exit(child.status);
+}
+const tempHome = process.env.BOTMUX_DEMO_E2E_HOME!;
+
+async function findFreePort(): Promise<number> {
   return new Promise((resolvePort, reject) => {
     const server = createServer();
     server.once('error', reject);
@@ -39,23 +147,18 @@ async function findFreePort() {
   });
 }
 
-const tempHome = mkdtempSync(join(tmpdir(), 'botmux-plugin-demo-'));
 const botmuxHome = join(tempHome, '.botmux');
 const demoBaseSource = join(tempHome, 'fixtures', 'demo-base');
 const dashboardPort = String(await findFreePort());
 const manualServicePort = await findFreePort();
 const lifecycleServicePort = await findFreePort();
 const httpMcpPort = await findFreePort();
-const {
-  BOTMUX_SESSION_ID: _outerSessionId,
-  BOTMUX_LARK_APP_ID: _outerLarkAppId,
-  BOTMUX_CHAT_ID: _outerChatId,
-  BOTMUX_ROOT_MESSAGE_ID: _outerRootMessageId,
-  ...baseEnv
-} = process.env;
+const baseEnv = isolatedProcessEnv(tempHome);
+delete baseEnv.BOTMUX_DEMO_E2E_HOME;
 const env = {
   ...baseEnv,
   HOME: tempHome,
+  BOTMUX_NO_CLAIM: '1',
   BOTMUX_REQUIRE_MENTION_DECISION: 'false',
   BOTMUX_DASHBOARD_HOST: '127.0.0.1',
   BOTMUX_DASHBOARD_PORT: dashboardPort,
@@ -74,34 +177,35 @@ const { prepareSessionSkillPrompt } = await import(pathToFileURL(join(botmuxRepo
 const { prepareCliPluginGeneration } = await import(pathToFileURL(join(botmuxRepo, 'dist', 'core', 'plugins', 'cli-generation.js')).href);
 const { ensureSessionPluginManifest } = await import(pathToFileURL(join(botmuxRepo, 'dist', 'core', 'plugins', 'session-manifest.js')).href);
 const { ensureGatewayEntry } = await import(pathToFileURL(join(botmuxRepo, 'dist', 'core', 'plugins', 'mcp', 'gateway-installer.js')).href);
+const { startSessionMcpGatewayHost } = await import(pathToFileURL(join(botmuxRepo, 'dist', 'core', 'plugins', 'mcp', 'host.js')).href);
 const serviceHost = botmuxConfig.dashboard.externalHost;
-const serviceOpenUrl = port => `http://${serviceHost}:${port}/`;
-const serviceHealthUrl = port => `http://${serviceHost}:${port}/health`;
-const localServiceHealthUrl = port => `http://127.0.0.1:${port}/health`;
+const serviceOpenUrl = (port: number): string => `http://${serviceHost}:${port}/`;
+const serviceHealthUrl = (port: number): string => `http://${serviceHost}:${port}/health`;
+const localServiceHealthUrl = (port: number): string => `http://127.0.0.1:${port}/health`;
 
-const createdTarballs = [];
-const steps = [];
-let httpMcpChild;
+const createdTarballs: string[] = [];
+const steps: string[] = [];
+let httpMcpChild: ReturnType<typeof spawn> | undefined;
 
-function log(step) {
+function log(step: string): void {
   steps.push(step);
   console.log(`✓ ${step}`);
 }
 
-function fail(message) {
+function fail(message: string): never {
   throw new Error(message);
 }
 
-function readJson(path) {
+function readJson(path: string): any {
   return JSON.parse(readFileSync(path, 'utf-8'));
 }
 
-function writeJson(path, value) {
+function writeJson(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, JSON.stringify(value, null, 2) + '\n');
 }
 
-function run(command, args, options = {}) {
+function run(command: string, args: string[], options: RunOptions = {}): string {
   const result = spawnSync(command, args, {
     cwd: options.cwd ?? repoRoot,
     env: options.env ?? env,
@@ -118,21 +222,21 @@ function run(command, args, options = {}) {
   return output.trim();
 }
 
-function botmux(args, options = {}) {
+function botmux(args: string[], options: RunOptions = {}): string {
   return run(process.execPath, [botmuxCli, ...args], options);
 }
 
-function assertIncludes(text, needle, label) {
+function assertIncludes(text: string, needle: string, label: string): void {
   if (!text.includes(needle)) fail(`${label} missing ${JSON.stringify(needle)}\n${text}`);
 }
 
-function assertJsonPath(value, path, expected, label) {
+function assertJsonPath(value: any, path: string, expected: unknown, label: string): void {
   let current = value;
   for (const part of path.split('.')) current = current?.[part];
   if (current !== expected) fail(`${label}: expected ${path}=${JSON.stringify(expected)}, got ${JSON.stringify(current)}`);
 }
 
-function assertMcpHandshake(command, args, label, expectedServerName) {
+function assertMcpHandshake(command: string, args: string[], label: string, expectedServerName: string): void {
   const requests = [
     {
       jsonrpc: '2.0',
@@ -163,7 +267,7 @@ function assertMcpHandshake(command, args, label, expectedServerName) {
     .filter(Boolean)
     .map((line) => {
       try {
-        return JSON.parse(line);
+        return JSON.parse(line) as McpResponse;
       } catch {
         fail(`${label} returned invalid JSON-RPC: ${line}`);
       }
@@ -178,7 +282,7 @@ function assertMcpHandshake(command, args, label, expectedServerName) {
   }
 }
 
-function queryGateway(sessionId, calls = []) {
+async function queryGateway(sessionId: string, calls: string[] = []): Promise<McpResponse[]> {
   const requests = [
     {
       jsonrpc: '2.0',
@@ -199,24 +303,78 @@ function queryGateway(sessionId, calls = []) {
       params: { name, arguments: { from: 'e2e' } },
     })),
   ];
-  const result = spawnSync(process.execPath, [botmuxCli, 'mcp', 'serve'], {
-    cwd: repoRoot,
-    env: { ...env, BOTMUX_SESSION_ID: sessionId },
-    input: `${requests.map(request => JSON.stringify(request)).join('\n')}\n`,
-    encoding: 'utf-8',
-    stdio: ['pipe', 'pipe', 'pipe'],
-    timeout: 15_000,
-  });
-  if (result.status !== 0) {
-    fail(`Botmux MCP Gateway failed (${result.status}): ${result.stderr ?? ''}`);
+  // Current Core deliberately keeps descriptor reads in the trusted worker-side
+  // host. `mcp serve` is only its authenticated stdio relay for managed sessions.
+  const host = await startSessionMcpGatewayHost({ sessionId, dataDir: env.SESSION_DATA_DIR });
+  try {
+    const child = spawn(process.execPath, [botmuxCli, 'mcp', 'serve'], {
+      cwd: repoRoot,
+      env: {
+        ...env,
+        BOTMUX_SESSION_ID: sessionId,
+        BOTMUX_MCP_GATEWAY_SOCKET: host.socketPath,
+        BOTMUX_MCP_GATEWAY_REQUIRED: '1',
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let stderr = '';
+    let stdoutTail = '';
+    const responses: McpResponse[] = [];
+    const expectedIds = new Set([1, 2, ...calls.map((_, index) => 3 + index)]);
+    const receivedIds = new Set<number>();
+    let inputEnded = false;
+    let rejectCompleted: (error: Error) => void = () => undefined;
+    child.stderr.on('data', chunk => { stderr += String(chunk); });
+    const completed = new Promise<void>((resolveCompleted, reject) => {
+      rejectCompleted = reject;
+      const timeout = setTimeout(() => {
+        child.kill('SIGKILL');
+        reject(new Error(`Botmux MCP Gateway timed out: ${stderr}`));
+      }, 15_000);
+      child.once('error', error => {
+        clearTimeout(timeout);
+        reject(error);
+      });
+      child.once('close', code => {
+        clearTimeout(timeout);
+        if (code === 0 && receivedIds.size === expectedIds.size) resolveCompleted();
+        else reject(new Error(`Botmux MCP Gateway failed (${code}): ${stderr}; responses=${JSON.stringify(responses)}`));
+      });
+    });
+    child.stdout.on('data', chunk => {
+      stdoutTail += String(chunk);
+      for (;;) {
+        const newline = stdoutTail.indexOf('\n');
+        if (newline < 0) break;
+        const line = stdoutTail.slice(0, newline).trim();
+        stdoutTail = stdoutTail.slice(newline + 1);
+        if (!line) continue;
+        try {
+          const response = JSON.parse(line) as McpResponse;
+          responses.push(response);
+          if (typeof response.id === 'number') receivedIds.add(response.id);
+          if (!inputEnded && receivedIds.size === expectedIds.size) {
+            inputEnded = true;
+            // A relay needs its stdin open until the asynchronous host connect
+            // and responses finish; closing it with the initial write can exit
+            // before any request reaches the trusted host.
+            child.stdin.end();
+          }
+        } catch (error) {
+          child.kill('SIGKILL');
+          rejectCompleted(error instanceof Error ? error : new Error(String(error)));
+        }
+      }
+    });
+    child.stdin.write(`${requests.map(request => JSON.stringify(request)).join('\n')}\n`);
+    await completed;
+    return responses;
+  } finally {
+    await host.close();
   }
-  return String(result.stdout ?? '')
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map(line => JSON.parse(line));
 }
 
-async function waitForHealth(url, timeoutMs = 8000) {
+async function waitForHealth(url: string, timeoutMs = 8000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   let lastError = '';
   while (Date.now() < deadline) {
@@ -225,23 +383,23 @@ async function waitForHealth(url, timeoutMs = 8000) {
       if (response.ok) return;
       lastError = `${url} returned ${response.status}`;
     } catch (error) {
-      lastError = error?.message ?? String(error);
+      lastError = error instanceof Error ? error.message : String(error);
     }
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   fail(`service health failed: ${lastError}`);
 }
 
-async function startHttpMcpServer() {
-  const child = spawn(process.execPath, [join(repoRoot, 'e2e', 'fixtures', 'http-mcp-server.mjs'), String(httpMcpPort)], {
+async function startHttpMcpServer(): Promise<ReturnType<typeof spawn>> {
+  const child = spawn(process.execPath, [join(repoRoot, 'e2e', 'fixtures', 'http-mcp-server.ts'), String(httpMcpPort)], {
     cwd: repoRoot,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
-  await new Promise((resolveReady, reject) => {
+  await new Promise<void>((resolveReady, reject) => {
     const timeout = setTimeout(() => reject(new Error(`HTTP MCP fixture did not become ready: ${output}`)), 5000);
-    const onData = (chunk) => {
+    const onData = (chunk: Buffer): void => {
       output += chunk.toString();
       if (!output.includes('READY')) return;
       clearTimeout(timeout);
@@ -257,9 +415,9 @@ async function startHttpMcpServer() {
   return child;
 }
 
-async function stopChild(child) {
+async function stopChild(child: ReturnType<typeof spawn> | undefined): Promise<void> {
   if (!child || child.exitCode !== null) return;
-  await new Promise((resolveStopped) => {
+  await new Promise<void>((resolveStopped) => {
     const timeout = setTimeout(() => {
       child.kill('SIGKILL');
       resolveStopped();
@@ -272,11 +430,11 @@ async function stopChild(child) {
   });
 }
 
-async function stopDemoServicePort(port) {
+async function stopDemoServicePort(port: number): Promise<void> {
   try {
     const response = await fetch(localServiceHealthUrl(port), { signal: AbortSignal.timeout(1000) });
     if (!response.ok) return;
-    const body = await response.json();
+    const body = await response.json() as { pid?: unknown };
     if (typeof body?.pid === 'number') {
       try { process.kill(body.pid, 'SIGTERM'); } catch { /* already stopped */ }
     }
@@ -295,7 +453,7 @@ async function stopDemoServicePort(port) {
   }
 }
 
-async function waitForFile(path, label, timeoutMs = 15000) {
+async function waitForFile(path: string, label: string, timeoutMs = 15000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (existsSync(path)) return;
@@ -304,13 +462,13 @@ async function waitForFile(path, label, timeoutMs = 15000) {
   fail(`${label} did not appear: ${path}`);
 }
 
-async function fetchOk(url, kind = 'text', init = {}) {
+async function fetchOk(url: string, kind: 'text' | 'json' = 'text', init: RequestInit = {}): Promise<any> {
   const response = await fetch(url, { ...init, signal: AbortSignal.timeout(5000) });
   if (!response.ok) fail(`GET ${url} returned ${response.status}`);
   return kind === 'json' ? response.json() : response.text();
 }
 
-function dashboardRequest(dashboardUrl, pathname) {
+function dashboardRequest(dashboardUrl: string, pathname: string) {
   const source = new URL(dashboardUrl);
   const url = new URL(`http://127.0.0.1:${source.port || dashboardPort}${pathname}`);
   const token = source.searchParams.get('t');
@@ -321,7 +479,7 @@ function dashboardRequest(dashboardUrl, pathname) {
   };
 }
 
-async function fetchDashboardJson(dashboardUrl, pathname, init = {}) {
+async function fetchDashboardJson(dashboardUrl: string, pathname: string, init: RequestInit = {}): Promise<any> {
   const request = dashboardRequest(dashboardUrl, pathname);
   return fetchOk(request.href, 'json', {
     ...init,
@@ -332,18 +490,17 @@ async function fetchDashboardJson(dashboardUrl, pathname, init = {}) {
   });
 }
 
-async function cleanup() {
+async function cleanup(): Promise<void> {
   await stopChild(httpMcpChild);
   try {
-    botmux(['plugin', 'service', 'stop', '--all'], { timeout: 30_000 });
+    // main() intentionally starts the built-in fleet/dashboard supervisor.
+    // Always stop that isolated tree before deleting its HOME, including failures.
+    botmux(['stop', '--with-plugin'], { timeout: 30_000 });
   } catch {
     // Best effort.
   }
   try {
-    run('npx', ['pm2', 'kill'], {
-      env: { ...env, PM2_HOME: join(botmuxHome, 'pm2') },
-      timeout: 30_000,
-    });
+    botmux(['plugin', 'service', 'stop', '--all'], { timeout: 30_000 });
   } catch {
     // Best effort.
   }
@@ -357,7 +514,7 @@ async function cleanup() {
   await stopDemoServicePort(lifecycleServicePort);
 }
 
-async function main() {
+async function main(): Promise<void> {
   await stopDemoServicePort(manualServicePort);
   await stopDemoServicePort(lifecycleServicePort);
   mkdirSync(botmuxHome, { recursive: true });
@@ -374,7 +531,7 @@ async function main() {
   ]);
 
   const invalid = botmux(['plugin', 'install', join(repoRoot, 'packages', 'demo-invalid')], { expectFailure: true });
-  assertIncludes(invalid, 'deprecated_botmux_main_field', 'invalid manifest rejection');
+  assertIncludes(invalid, 'invalid_plugin_service_mode', 'invalid manifest rejection');
   log('invalid manifest rejected before installation');
 
   const missingMcpSource = join(tempHome, 'fixtures', 'invalid-mcp-path');
@@ -448,6 +605,8 @@ async function main() {
   botmux(['plugin', 'install', join(repoRoot, 'packages', 'demo-conflict')]);
   log('local copy and local link installs completed');
 
+  // A previous development install must not make the lifecycle assertion pass stale.
+  rmSync(join(repoRoot, 'packages', 'demo-packed', 'dist', 'postinstall-ran.txt'), { force: true });
   const packOut = run('npm', ['pack', '--json', '--pack-destination', tempHome], {
     cwd: join(repoRoot, 'packages', 'demo-packed'),
   });
@@ -523,8 +682,8 @@ async function main() {
   if (!enabledPlugins.has('demo-base') || !enabledPlugins.has('demo-addon') || !enabledPlugins.has('demo-packed')) {
     fail(`global enable did not write config.json: ${JSON.stringify(globalConfig)}`);
   }
-  const baseMaterialized = readJson(join(botmuxHome, 'plugins', 'demo-base', 'materialized.json'));
-  const addonMaterialized = readJson(join(botmuxHome, 'plugins', 'demo-addon', 'materialized.json'));
+  const baseMaterialized = readJson(join(botmuxHome, 'plugins', 'demo-base', 'materialized.json')) as MaterializedContributions;
+  const addonMaterialized = readJson(join(botmuxHome, 'plugins', 'demo-addon', 'materialized.json')) as MaterializedContributions;
   if (!baseMaterialized.mcp?.some(entry => entry.name === 'demo-base')) fail('demo-base MCP was not materialized');
   if (!baseMaterialized.cli?.some(entry => entry.name === 'base:set-config')) fail('demo-base CLI commands were not materialized');
   if (!addonMaterialized.skills?.some(entry => entry.name === 'botmux-demo-addon')) fail('demo-addon skill was not materialized');
@@ -567,7 +726,7 @@ async function main() {
     ? readJson(join(botmuxHome, 'skills', 'registry.json'))
     : { skills: {} };
   if (skillRegistry.skills?.['botmux-demo-addon']) fail('plugin skill polluted the user skill registry');
-  const pluginSkillResolution = resolvePluginSkillPackages(gatewayManifest.pluginIds);
+  const pluginSkillResolution = resolvePluginSkillPackages(gatewayManifest.pluginIds) as { diagnostics: string[]; skills: PluginSkill[] };
   if (pluginSkillResolution.diagnostics.length > 0) {
     fail(`enabled plugin skill resolution failed: ${pluginSkillResolution.diagnostics.join(', ')}`);
   }
@@ -594,7 +753,7 @@ async function main() {
   const addonMcpPath = join(botmuxHome, 'plugins', 'demo-addon', 'dist', 'mcp', 'server.js');
   assertMcpHandshake(process.execPath, [baseMcpPath], 'demo-base MCP', 'demo-base');
   assertMcpHandshake(addonMcpPath, ['--direct'], 'demo-addon direct executable MCP', 'demo-addon');
-  const gatewayResponses = queryGateway(gatewaySessionId, ['demo-base__echo', 'demo-addon__echo', 'demo-http__echo']);
+  const gatewayResponses = await queryGateway(gatewaySessionId, ['demo-base__echo', 'demo-addon__echo', 'demo-http__echo']);
   const gatewayTools = gatewayResponses.find(response => response?.id === 2)?.result?.tools ?? [];
   const gatewayToolNames = gatewayTools.map(tool => tool.name);
   for (const name of [
@@ -606,7 +765,7 @@ async function main() {
   ]) {
     if (!gatewayToolNames.includes(name)) fail(`Gateway tools/list omitted ${name}: ${JSON.stringify(gatewayToolNames)}`);
   }
-  for (const [id, prefix] of [[3, 'demo-base:echo'], [4, 'demo-addon:echo'], [5, 'demo-http:echo']]) {
+  for (const [id, prefix] of [[3, 'demo-base:echo'], [4, 'demo-addon:echo'], [5, 'demo-http:echo']] as const) {
     const text = gatewayResponses.find(response => response?.id === id)?.result?.content?.[0]?.text ?? '';
     assertIncludes(text, prefix, `Gateway routed ${prefix}`);
   }
@@ -627,7 +786,7 @@ async function main() {
     global: readJson(join(botmuxHome, 'config.json')),
     dataDir: env.SESSION_DATA_DIR,
   });
-  const refreshed = queryGateway(refreshedSessionId, ['demo-base__echo']);
+  const refreshed = await queryGateway(refreshedSessionId, ['demo-base__echo']);
   assertIncludes(refreshed.find(response => response?.id === 3)?.result?.content?.[0]?.text ?? '', 'revision=2', 'reinstalled MCP revision');
   log('reinstalling an enabled plugin refreshes the next Gateway process without rewriting CLI config');
 
@@ -641,7 +800,7 @@ async function main() {
     ? readJson(join(botmuxHome, 'skills', 'registry.json'))
     : { skills: {} };
   if (skillRegistry.skills?.['botmux-demo-addon']) fail('disabled plugin skill appeared in the user skill registry');
-  const disabledPluginSkills = resolvePluginSkillPackages(globalConfig.plugins ?? []);
+  const disabledPluginSkills = resolvePluginSkillPackages(globalConfig.plugins ?? []) as { skills: PluginSkill[] };
   if (disabledPluginSkills.skills.some(skill => skill.source.type === 'plugin' && skill.source.pluginId === 'demo-addon')) {
     fail('disabled plugin still contributed skills to new sessions');
   }
@@ -660,7 +819,7 @@ async function main() {
   });
   if (disabledGeneration.pluginManifest.pluginIds.includes('demo-addon')) fail('same-session CLI refresh retained disabled demo-addon');
   assertIncludes(disabledGeneration.prompt, '<botmux_skills_refresh>', 'same-session Skill refresh marker');
-  const disabledGatewayTools = queryGateway(gatewaySessionId).find(response => response?.id === 2)?.result?.tools ?? [];
+  const disabledGatewayTools = (await queryGateway(gatewaySessionId)).find(response => response?.id === 2)?.result?.tools ?? [];
   const disabledGatewayNames = disabledGatewayTools.map(tool => tool.name);
   if (disabledGatewayNames.some(name => name.startsWith('demo-addon'))) {
     fail(`disabled plugin still contributed MCP tools: ${JSON.stringify(disabledGatewayNames)}`);
@@ -682,7 +841,7 @@ async function main() {
     replacesPriorGeneration: true,
   });
   assertIncludes(reenabledGeneration.prompt, 'botmux skill show botmux-demo-addon', 'same-session refreshed Skill catalog');
-  const reenabledGatewayNames = (queryGateway(gatewaySessionId).find(response => response?.id === 2)?.result?.tools ?? []).map(tool => tool.name);
+  const reenabledGatewayNames = ((await queryGateway(gatewaySessionId)).find(response => response?.id === 2)?.result?.tools ?? []).map(tool => tool.name);
   if (!reenabledGatewayNames.some(name => name.startsWith('demo-addon'))) {
     fail(`same-session CLI refresh did not load re-enabled MCPs: ${JSON.stringify(reenabledGatewayNames)}`);
   }
@@ -707,7 +866,7 @@ async function main() {
     global: readJson(join(botmuxHome, 'config.json')),
     dataDir: env.SESSION_DATA_DIR,
   });
-  const botScopedNames = (queryGateway(botScopedSessionId).find(response => response?.id === 2)?.result?.tools ?? []).map(tool => tool.name);
+  const botScopedNames = ((await queryGateway(botScopedSessionId)).find(response => response?.id === 2)?.result?.tools ?? []).map(tool => tool.name);
   if (!botScopedNames.some(name => name.startsWith('demo-addon'))) {
     fail(`Bot-scoped enabled plugin was missing from Gateway: ${JSON.stringify(botScopedNames)}`);
   }
@@ -721,7 +880,7 @@ async function main() {
     global: readJson(join(botmuxHome, 'config.json')),
     dataDir: env.SESSION_DATA_DIR,
   });
-  const botDisabledNames = (queryGateway(botDisabledSessionId).find(response => response?.id === 2)?.result?.tools ?? []).map(tool => tool.name);
+  const botDisabledNames = ((await queryGateway(botDisabledSessionId)).find(response => response?.id === 2)?.result?.tools ?? []).map(tool => tool.name);
   if (botDisabledNames.some(name => name.startsWith('demo-addon'))) {
     fail(`Bot-scoped disabled plugin leaked into Gateway: ${JSON.stringify(botDisabledNames)}`);
   }
@@ -764,8 +923,9 @@ async function main() {
     fail(`auto service ensure should be idempotent: ${firstServiceHealth.pid} -> ${secondServiceHealth.pid}`);
   }
   if (!existsSync(join(botmuxHome, 'plugins', 'demo-addon', 'service.json'))) fail('auto service state file missing');
-  if (readJson(join(botmuxHome, 'plugins', 'demo-addon', 'service.json')).pm2Name !== 'botmux-plugin-demo-addon') {
-    fail('auto service PM2 name was not derived from plugin id');
+  const autoServiceState = readJson(join(botmuxHome, 'plugins', 'demo-addon', 'service.json'));
+  if (autoServiceState.processName !== 'botmux-plugin-demo-addon' || autoServiceState.supervisor !== 'builtin') {
+    fail('auto service built-in supervisor identity was not derived from plugin id');
   }
   const onlineServiceStatus = botmux(['plugin', 'service', 'status']);
   assertIncludes(onlineServiceStatus, 'demo-addon: status (online)', 'auto service online status');
@@ -796,7 +956,7 @@ async function main() {
   const dashboardUrl = botmux(['dashboard'], { timeout: 60_000 }).split(/\s+/).find(part => part.startsWith('http'));
   if (!dashboardUrl) fail('botmux dashboard did not return a URL');
   const dashboardApi = dashboardRequest(dashboardUrl, '/api/plugins/dashboard');
-  let dashboardPayload = await fetchOk(dashboardApi.href, 'json', dashboardApi.init);
+  let dashboardPayload = await fetchOk(dashboardApi.href, 'json', dashboardApi.init) as DashboardPayload;
   if (!dashboardPayload.plugins?.some(entry => entry.pluginId === 'demo-addon' && entry.id === 'demo-addon')) {
     fail(`dashboard API did not list demo-addon: ${JSON.stringify(dashboardPayload)}`);
   }
@@ -808,12 +968,13 @@ async function main() {
       cliId: 'claude-code',
     },
   ]);
-  let pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins');
+  let pluginManagement = await fetchDashboardJson(dashboardUrl, '/api/plugins') as PluginManagement;
   const managedAddon = () => pluginManagement.plugins?.find(plugin => plugin.id === 'demo-addon');
   const managedLifecycle = () => pluginManagement.plugins?.find(plugin => plugin.id === 'demo-lifecycle');
   if (!managedAddon()) fail(`plugin management API did not list demo-addon: ${JSON.stringify(pluginManagement)}`);
   if (!managedLifecycle()) fail(`plugin management API did not list demo-lifecycle: ${JSON.stringify(pluginManagement)}`);
-  if (!Array.isArray(managedAddon()?.dependencies) || managedAddon().dependencies.join(',') !== 'demo-base') {
+  const managedAddonDependencies = managedAddon()?.dependencies;
+  if (!Array.isArray(managedAddonDependencies) || managedAddonDependencies.join(',') !== 'demo-base') {
     fail(`plugin management API did not expose dependency ids: ${JSON.stringify(managedAddon())}`);
   }
   if (managedAddon()?.pinnedToSidebar) fail('plugin dashboard must not be pinned before the user opts in');
@@ -982,6 +1143,15 @@ async function main() {
   const missingDependency = botmux(['plugin', 'enable', 'demo-addon'], { expectFailure: true });
   assertIncludes(missingDependency, '依赖 demo-base，但该依赖尚未安装', 'missing dependency enable guard');
   log('dependencies require explicit enablement and only active dependents block disable or uninstall');
+
+  const runningServiceUninstall = botmux(['plugin', 'uninstall', 'demo-addon', '--force'], {
+    expectFailure: true,
+    timeout: 60_000,
+  });
+  assertIncludes(runningServiceUninstall, '插件服务仍在运行', 'running service uninstall safety guard');
+  botmux(['plugin', 'service', 'stop', 'demo-addon'], { timeout: 60_000 });
+  botmux(['plugin', 'service', 'stop', 'demo-lifecycle'], { timeout: 60_000 });
+  log('force uninstall still requires explicit service shutdown');
 
   botmux(['plugin', 'uninstall', 'demo-conflict', '--force'], { timeout: 60_000 });
   botmux(['plugin', 'uninstall', 'demo-addon', '--force'], { timeout: 60_000 });

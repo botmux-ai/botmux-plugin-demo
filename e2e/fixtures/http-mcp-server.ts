@@ -1,9 +1,20 @@
 import { createServer } from 'node:http';
+import type { ServerResponse } from 'node:http';
+
+interface HttpMcpRequest {
+  id?: string | number | null;
+  method?: string;
+  params?: {
+    protocolVersion?: string;
+    name?: string;
+    arguments?: unknown;
+  };
+}
 
 const port = Number(process.argv[2]);
 if (!Number.isInteger(port) || port <= 0) throw new Error('A valid port is required');
 
-function send(res, status, body) {
+function send(res: ServerResponse, status: number, body?: unknown): void {
   res.writeHead(status, body === undefined ? {} : { 'content-type': 'application/json' });
   res.end(body === undefined ? undefined : JSON.stringify(body));
 }
@@ -20,7 +31,7 @@ const server = createServer(async (req, res) => {
 
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
-  const message = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  const message = JSON.parse(Buffer.concat(chunks).toString('utf8')) as HttpMcpRequest;
   if (message.id === undefined) {
     send(res, 202);
     return;

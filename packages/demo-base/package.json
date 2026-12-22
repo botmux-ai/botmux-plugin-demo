@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Base fixture plugin for botmux plugin conformance tests.",
   "type": "module",
+  "scripts": {
+    "build": "bun ../../scripts/build.ts --package demo-base"
+  },
   "keywords": [
     "botmux-plugin"
   ],

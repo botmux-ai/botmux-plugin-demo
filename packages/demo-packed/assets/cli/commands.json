@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "commands": [
+    {
+      "name": "packed:ping",
+      "description": "Return a response from the npm/tarball installed fixture."
+    }
+  ]
+}
