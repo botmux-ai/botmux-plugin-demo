@@ -10,14 +10,20 @@ Run it from the repository root:
 
 ```bash
 bun run e2e -- --botmux-repo /path/to/botmux
+# Same complete coverage with Core hosted by Node 22:
+bun run conformance:node -- --botmux-repo /path/to/botmux
 ```
 
 You can instead set `BOTMUX_REPO=/path/to/botmux`. The Core repository must have
 been built with `bun run build` first. The suite re-execs with an isolated
 `HOME`, private daemon IPC range, scrubbed configuration/session overrides, and
-built-in supervisor state. It never uses the developer's normal botmux state,
-and its `finally` cleanup stops the isolated fleet and plugin services before
-removing that home.
+built-in supervisor state. The parent creates each HOME with `mkdtemp` and a
+random ownership token; the child must prove matching `HOME`, token and marker.
+Inherited values without that proof are ignored, and recursive deletion repeats
+the ownership check immediately beforehand. Internal HOME/token variables are
+stripped from all Core child environments. Every failed child is cleaned by the
+parent; `BOTMUX_DEMO_KEEP_HOME=1` can retain only a successful owned run.
+The `finally` cleanup also stops the isolated fleet and plugin services first.
 
 Covered behavior:
 

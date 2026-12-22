@@ -37,6 +37,15 @@ function startStdioMcpServer(options) {
       return;
     }
     if (request.method === "tools/call") {
+      const requestedName = request.params?.name;
+      if (typeof requestedName !== "string" || !options.tools.some((tool) => tool.name === requestedName)) {
+        send({
+          jsonrpc: "2.0",
+          id: request.id,
+          error: { code: -32602, message: `Unknown or unadvertised tool: ${String(requestedName)}` }
+        });
+        return;
+      }
       send({
         jsonrpc: "2.0",
         id: request.id,

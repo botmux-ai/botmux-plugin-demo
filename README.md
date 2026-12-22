@@ -90,7 +90,10 @@ bun run e2e -- --botmux-repo /path/to/botmux
 ```
 
 `BOTMUX_REPO=/path/to/botmux` can be used instead of `--botmux-repo`.
-`bun run conformance` is kept as a compatibility alias for the same E2E entry.
+`bun run conformance` is the Bun-host leg. `bun run conformance:node` runs the
+same complete suite with the Core CLI, in-process Gateway host and services on
+Node 22 (using its native TypeScript stripping). CI runs both host legs in
+parallel against fresh Core builds.
 The test uses an isolated temporary `HOME`, installs one stable Botmux Gateway
 entry, and completes real stdio plus Streamable HTTP MCP handshakes and Tool
 calls. It verifies that restarting the same CLI session generation refreshes

@@ -3,18 +3,22 @@ import {
   cpSync,
   existsSync,
   lstatSync,
-  mkdtempSync,
   mkdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  createOwnedE2eHome,
+  ownedE2eHomeFromEnv,
+  removeOwnedE2eHome,
+} from './home-ownership.ts';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const typeScriptRuntimeArgs = process.versions.bun ? [] : ['--experimental-strip-types'];
 
 interface RunOptions {
   cwd?: string;
@@ -95,6 +99,7 @@ function isolatedProcessEnv(home: string): NodeJS.ProcessEnv {
     'MIRAMCP_PID_FILE', 'BOTMUX_MCP_GATEWAY_SOCKET',
     'BOTMUX_MCP_GATEWAY_REQUIRED', 'BOTMUX_MCP_GATEWAY_INSTALL_ENTRY',
     'SESSION_DATA_DIR', 'DBUS_SESSION_BUS_ADDRESS',
+    'BOTMUX_DEMO_E2E_HOME', 'BOTMUX_DEMO_E2E_TOKEN',
   ]) delete clean[name];
   for (const [name, relative] of [
     ['CODEX_HOME', '.codex'], ['CLAUDE_CONFIG_DIR', '.claude'],
@@ -109,31 +114,46 @@ function isolatedProcessEnv(home: string): NodeJS.ProcessEnv {
   return clean;
 }
 
-// Bun snapshots os.homedir() at process startup, unlike Node's dynamic HOME
-// lookup. Re-exec with the isolated HOME already in the environment before any
-// Core dist module is imported; otherwise in-process registry reads bypass the
-// temporary HOME used by the spawned CLI installs.
-if (!process.env.BOTMUX_DEMO_E2E_HOME) {
-  const isolatedHome = mkdtempSync(join(tmpdir(), 'botmux-plugin-demo-'));
-  let ipcBasePort = await findFreePort();
-  while (ipcBasePort + 256 > 65_535) ipcBasePort = await findFreePort();
-  const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...process.argv.slice(2)], {
-    cwd: process.cwd(),
-    env: {
-      ...isolatedProcessEnv(isolatedHome),
-      HOME: isolatedHome,
-      BOTMUX_DEMO_E2E_HOME: isolatedHome,
-      BOTMUX_DAEMON_IPC_BASE_PORT: String(ipcBasePort),
-    },
-    stdio: 'inherit',
-  });
-  if (child.error || child.status === null) {
-    if (process.env.BOTMUX_DEMO_KEEP_HOME !== '1') rmSync(isolatedHome, { recursive: true, force: true });
-    throw child.error ?? new Error('plugin E2E child terminated by signal');
+// Bun snapshots os.homedir() at process startup. Both runtimes re-exec so the
+// owned HOME is present before Core config/registry modules load. Inherited
+// values are trusted only when HOME, the random token and marker all match.
+let ownedHome = ownedE2eHomeFromEnv(process.env);
+if (!ownedHome) {
+  const parentHome = createOwnedE2eHome();
+  let childStatus = 1;
+  let failure: unknown;
+  try {
+    let ipcBasePort = await findFreePort();
+    while (ipcBasePort + 256 > 65_535) ipcBasePort = await findFreePort();
+    const child = spawnSync(process.execPath, [
+      ...typeScriptRuntimeArgs,
+      fileURLToPath(import.meta.url),
+      ...process.argv.slice(2),
+    ], {
+      cwd: process.cwd(),
+      env: {
+        ...isolatedProcessEnv(parentHome.path),
+        HOME: parentHome.path,
+        BOTMUX_DEMO_E2E_HOME: parentHome.path,
+        BOTMUX_DEMO_E2E_TOKEN: parentHome.token,
+        BOTMUX_DAEMON_IPC_BASE_PORT: String(ipcBasePort),
+      },
+      stdio: 'inherit',
+    });
+    if (child.error) throw child.error;
+    if (child.status === null) throw new Error(`plugin E2E child terminated by signal ${child.signal ?? 'unknown'}`);
+    childStatus = child.status;
+  } catch (error) {
+    failure = error;
   }
-  process.exit(child.status);
+  // Every non-zero, signal and spawn failure cleans the parent-owned tree.
+  // KEEP_HOME can preserve only a successful, ownership-verified run.
+  const keep = failure === undefined && childStatus === 0 && process.env.BOTMUX_DEMO_KEEP_HOME === '1';
+  if (!keep) removeOwnedE2eHome(parentHome);
+  if (failure !== undefined) throw failure;
+  process.exit(childStatus);
 }
-const tempHome = process.env.BOTMUX_DEMO_E2E_HOME!;
+const tempHome = ownedHome.path;
 
 async function findFreePort(): Promise<number> {
   return new Promise((resolvePort, reject) => {
@@ -155,6 +175,7 @@ const lifecycleServicePort = await findFreePort();
 const httpMcpPort = await findFreePort();
 const baseEnv = isolatedProcessEnv(tempHome);
 delete baseEnv.BOTMUX_DEMO_E2E_HOME;
+delete baseEnv.BOTMUX_DEMO_E2E_TOKEN;
 const env = {
   ...baseEnv,
   HOME: tempHome,
@@ -185,6 +206,7 @@ const localServiceHealthUrl = (port: number): string => `http://127.0.0.1:${port
 
 const createdTarballs: string[] = [];
 const steps: string[] = [];
+let mainSucceeded = false;
 let httpMcpChild: ReturnType<typeof spawn> | undefined;
 
 function log(step: string): void {
@@ -391,7 +413,11 @@ async function waitForHealth(url: string, timeoutMs = 8000): Promise<void> {
 }
 
 async function startHttpMcpServer(): Promise<ReturnType<typeof spawn>> {
-  const child = spawn(process.execPath, [join(repoRoot, 'e2e', 'fixtures', 'http-mcp-server.ts'), String(httpMcpPort)], {
+  const child = spawn(process.execPath, [
+    ...typeScriptRuntimeArgs,
+    join(repoRoot, 'e2e', 'fixtures', 'http-mcp-server.ts'),
+    String(httpMcpPort),
+  ], {
     cwd: repoRoot,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -504,10 +530,10 @@ async function cleanup(): Promise<void> {
   } catch {
     // Best effort.
   }
-  if (process.env.BOTMUX_DEMO_KEEP_HOME !== '1') {
-    rmSync(tempHome, { recursive: true, force: true });
-  } else {
+  if (process.env.BOTMUX_DEMO_KEEP_HOME === '1' && mainSucceeded) {
     console.log(`kept temp HOME: ${tempHome}`);
+  } else {
+    removeOwnedE2eHome(ownedHome!);
   }
   for (const file of createdTarballs) rmSync(file, { force: true });
   await stopDemoServicePort(manualServicePort);
@@ -1176,6 +1202,7 @@ async function main(): Promise<void> {
 
 try {
   await main();
+  mainSucceeded = true;
 } finally {
   await cleanup();
 }
